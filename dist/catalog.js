@@ -874,6 +874,13 @@ function tintOptions(id){return catalogItem(id)?.tints||[]}
 function defaultLook(doll){return {...CATALOG.defaults[doll==='little'?'little':'adult']}}
 /* Validate any stored look (new string-id shape or the old integer shape) against the catalog.
    Unknown or unwearable values fall back to the doll's default, field by field. */
+/* Hooded outfits (Little Me): the hood worn up or down by default; a look's `hood` ('up' | 'down') overrides
+   it (the studio's hood switch, worn.js draws it; a hat always puts the hood down). */
+const HOOD_DEFAULT={little:{'beach-poncho':'up','raincoat-set':'down','bear-onesie':'down'}};
+function hoodDefault(doll,outfit){return HOOD_DEFAULT[doll]?.[outfit]||null}
+/* The hood as she wears it: down under a hat, else the look's choice or the outfit's default; null when
+   the outfit has no hood. */
+function hoodState(look,doll){const d=hoodDefault(doll,look.outfit);if(!d)return null;return look.hat&&look.hat!=='none'?'down':look.hood==='up'||look.hood==='down'?look.hood:d}
 function readLook(raw,doll){
   doll=doll==='little'?'little':'adult';
   const v=raw&&typeof raw==='object'?{...raw}:{};
@@ -895,6 +902,7 @@ function readLook(raw,doll){
   out.hairColor=CATALOG.hairColors.some(h=>h.id===v.hairColor)?v.hairColor:def.hairColor;
   for(const field of ['lips','blush','shadow','gem','nails'])
     out[field]=makeupOptions(field,doll).some(o=>o.id===v[field])?v[field]:(makeupOptions(field,doll).some(o=>o.id===def[field])?def[field]:'none');
+  if(hoodDefault(doll,out.outfit)&&(v.hood==='up'||v.hood==='down'))out.hood=v.hood; // (anything else, or no hood: dropped)
   out.frame=int(v.frame,3);out.sticker=int(v.sticker,3);out.backdrop=int(v.backdrop,7); // the studio or one of the seven walk-in places (quests.js districts)
   return out;
 }

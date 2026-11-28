@@ -43,6 +43,9 @@ main:focus-visible{outline:none}
 .turn-control{display:flex;justify-content:center;gap:5px;padding:8px 8px 0;flex-wrap:wrap}
 .turn-control button{border:1.5px solid var(--a200);border-radius:10px;background:var(--white);color:var(--text-soft);padding:5px 13px;font-weight:bold;font-size:var(--fs-sm);min-height:40px}
 .turn-control button:hover{border-color:var(--a500);color:var(--a800)}
+.turn-control.hood-switch button{min-height:44px;min-width:44px}
+.hood-switch button[aria-disabled=true]{opacity:.55;cursor:not-allowed}
+.hood-hint{margin:2px 8px 0;text-align:center;font-size:var(--fs-xs);color:var(--text-soft)}
 .turn-control button[aria-pressed=true]{background:var(--a100);border-color:var(--a700);box-shadow:inset 0 0 0 1.5px var(--a700);color:var(--a800)}
 
 .makeover-panel{padding:0 20px 20px;overflow:hidden}

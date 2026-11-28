@@ -587,9 +587,21 @@ const Worn=(()=>{
      MIRROR 207): with the hood up it goes, and the garment below carries on up to the neckline (the hood-up
      layer covers that), so there is one hood, not two. */
   const HOOD_DOWN_AREA={little:{'beach-poncho':{back:[[108,196],[312,196],[302,262],[262,324],[205,366],[148,324],[116,262]],
-    left:[[158,196],[244,196],[244,384],[198,384],[174,330],[163,270]]}}};
-  function hoodless(shot,view,e,pic){
+    left:[[158,196],[244,196],[244,384],[198,384],[174,330],[163,270]]},
+    'raincoat-set':{back:[[108,204],[292,204],[292,232],[290,252],[274,290],[248,312],[200,330],[152,312],[126,290],[110,252],[108,232]],
+      left:[[150,198],[184,194],[214,212],[222,240],[222,320],[172,320],[160,262],[152,228]]},
+    'bear-onesie':{back:[[90,206],[308,206],[308,252],[294,296],[264,338],[200,362],[136,338],[106,296],[90,252]],
+      left:[[150,203],[195,206],[236,236],[250,270],[250,372],[172,372],[160,300],[151,250]],
+      // in front only the bear ears of the hood behind her shoulders show: cut away where she is not
+      front:{erase:[[[66,203],[108,203],[108,236],[98,250],[74,250],[66,236]],[[290,203],[322,203],[328,236],[318,250],[294,250],[290,236]]]}}}};
+  function hoodless(shot,view,e,pic,base){
     const A=HOOD_DOWN_AREA[shot.doll]?.[shot.outfit],P=A&&(view==='right'?A.left?.map(([x,y])=>[207-x,y]):A[view]);if(!P)return pic;
+    if(P.erase)return memo(cache,['hoodless',bodyKey(shot,view),shot.outfitTint,pic.width].join('|'),async()=>{
+      // erase: only what lies outside the bald doll there (the ears of the hood behind her)
+      const k=e.k||data().scale,[ax,ay]=e.at,W=pic.width,H=pic.height,m=makeCanvas(W,H),mg=ctx2d(m);
+      for(const Q of P.erase){mg.beginPath();Q.forEach(([x,y],i)=>i?mg.lineTo((x-ax)*k,(y-ay)*k):mg.moveTo((x-ax)*k,(y-ay)*k));mg.closePath();mg.fill()}
+      mg.globalCompositeOperation='destination-out';mg.drawImage(base,-ax*k,-ay*k,base.width*k,base.height*k);
+      const c=makeCanvas(W,H),g=ctx2d(c);g.drawImage(pic,0,0);g.globalCompositeOperation='destination-out';g.drawImage(m,0,0);c.hoodless=true;return c});
     return memo(cache,['hoodless',bodyKey(shot,view),shot.outfitTint,pic.width].join('|'),async()=>{
       const k=e.k||data().scale,[ax,ay]=e.at,W=pic.width,H=pic.height,m=makeCanvas(W,H),mg=ctx2d(m);
       mg.beginPath();P.forEach(([x,y],i)=>i?mg.lineTo((x-ax)*k,(y-ay)*k):mg.moveTo((x-ax)*k,(y-ay)*k));mg.closePath();mg.fill();
@@ -600,16 +612,30 @@ const Worn=(()=>{
         if(yb>=0&&yb+1<H){bx0=W;bx1=-1;for(let x=0;x<W;x++)if(src[((yb+1)*W+x)*4+3]>200){if(x<bx0)bx0=x;if(x>bx1)bx1=x}
           // her back's line: from the top of the area by the neck straight down to the garment's back edge below it
           const tx=(P[0][0]-ax)*k,ty=(P[0][1]-ay)*k,back=view==='left'?bx1:bx0;lim=y=>tx+(back-tx)*Math.max(0,Math.min(1,(y-ty)/Math.max(1,yb-ty)))}}
-      for(let x=0;x<W;x++){let y1=-1;for(let y=H-1;y>=0;y--)if(md[(y*W+x)*4+3]>127){y1=y;break}if(y1<0)continue;
+      // side views: never past her own outline there (the bald doll grown 5 doll px)
+      let sil=null;if(lim&&base){const sc=makeCanvas(W,H),sg=ctx2d(sc),r=5*k;
+        for(const [dx,dy] of [[0,0],[r,0],[-r,0],[0,r],[0,-r],[r*.7,r*.7],[-r*.7,r*.7],[r*.7,-r*.7],[-r*.7,-r*.7]])sg.drawImage(base,-ax*k+dx,-ay*k+dy,base.width*k,base.height*k);
+        sil=sg.getImageData(0,0,W,H).data}
+      // what fills it: per column the fabric a little below the area (past its shadow): its broad colour,
+      // smoothed across the columns, with the fabric's own texture (mirrored up from there) at 60 %
+      // (feathered into the garment round it: no edge in the shape of the hood)
+      const fc=makeCanvas(W,H),fg=ctx2d(fc);fg.filter=`blur(${3*k}px)`;fg.drawImage(m,0,0);const fd=fg.getImageData(0,0,W,H).data;
+      const skip=10*k,B=Math.max(2,Math.round(16*k)),y1s=new Int32Array(W).fill(-1),mean=new Float32Array(W*3),cnt=new Float32Array(W);
+      for(let x=0;x<W;x++){let y1=-1;for(let y=H-1;y>=0;y--)if(md[(y*W+x)*4+3]>127){y1=y;break}y1s[x]=y1;if(y1<0)continue;
+        for(let y=y1+1+skip;y<Math.min(H,y1+1+skip+B);y++){const q=(y*W+x)*4;if(src[q+3]<200)continue;for(let ch=0;ch<3;ch++)mean[x*3+ch]+=src[q+ch];cnt[x]++}}
+      const sm=new Float32Array(W*3),R=Math.round(5*k);
+      for(let x=0;x<W;x++){let n=0,a=[0,0,0];for(let j=Math.max(0,x-R);j<=Math.min(W-1,x+R);j++){if(!cnt[j])continue;for(let ch=0;ch<3;ch++)a[ch]+=mean[j*3+ch];n+=cnt[j]}
+        if(n)for(let ch=0;ch<3;ch++)sm[x*3+ch]=a[ch]/n}
+      for(let x=0;x<W;x++){const y1=y1s[x];if(y1<0)continue;
         let y0=y1;while(y0>0&&md[((y0-1)*W+x)*4+3]>127)y0--;
-        const below=y1+1<H&&src[((y1+1)*W+x)*4+3]>200;
+        const below=y1+1<H&&src[((y1+1)*W+x)*4+3]>200&&cnt[x]>0,m0=cnt[x]?[mean[x*3]/cnt[x],mean[x*3+1]/cnt[x],mean[x*3+2]/cnt[x]]:null;
         for(let y=y0;y<=y1;y++){const o=(y*W+x)*4;
-          if(!below||x<bx0||x>bx1||src[o+3]<8||lim&&(view==='left'?x>lim(y):x<lim(y))){d[o+3]=0;continue}
-          const n=y1-y0+1,yy=Math.min(H-1,y1+1+((y1-y)%Math.max(1,Math.min(n,Math.round(40*k))))),q=(yy*W+x)*4; // the fabric below, mirrored up
-          if(src[q+3]<200){d[o+3]=0;continue}
-          for(let ch=0;ch<4;ch++)d[o+ch]=src[q+ch]}}
+          if(!below||x<bx0||x>bx1||src[o+3]<8||lim&&(view==='left'?x>lim(y):x<lim(y))||sil&&sil[o+3]<128){d[o+3]=0;continue}
+          const t=(y1-y)%(2*B),yy=Math.min(H-1,y1+1+skip+(t<B?t:2*B-1-t)),q=(yy*W+x)*4; // ping-pong down the band
+          const w=src[o+3]>=200?Math.min(1,Math.max(0,(fd[o+3]/255-.5)*2.2)):1;
+          for(let ch=0;ch<3;ch++){const tex=src[q+3]>=200?src[q+ch]-m0[ch]:0,v=sm[x*3+ch]+.6*tex;d[o+ch]=Math.max(0,Math.min(255,src[o+ch]*(1-w)+v*w))}d[o+3]=255}}
       g.putImageData(im,0,0);c.hoodless=true;return c})}
-  const hoodUp=(shot,e,hatOn)=>!!e.hood&&!hatOn&&(shot.hood==='up'||shot.hood!=='down'&&!!HOOD_UP[shot.doll]?.has(shot.outfit));
+  const hoodUp=(shot,e,hatOn)=>!!e.hood&&!hatOn&&(shot.hood==='up'||shot.hood!=='down'&&(typeof hoodDefault==='function'?hoodDefault(shot.doll,shot.outfit)==='up':!!HOOD_UP[shot.doll]?.has(shot.outfit)));
   async function build(shot,view,e){
     const doll=shot.doll,dv=dollView(doll,view),[ox,oy]=dv.origin,k=e.k||data().scale,[ax,ay]=e.at,[sw,sh]=e.size;
     const hairFit=catalogItem(shot.hair).fit[doll][view];
@@ -623,7 +649,7 @@ const Worn=(()=>{
       !clipItem||clipItem.proc||hairFit.clip?.hide?null:clipSprite(shot,view)
     ]);
     const hoodOn=hoodUp(shot,e,!!catalogItem(shot.hat)?.fit?.[doll]?.[view]&&shot.hat!=='none');
-    if(hoodOn)body=await hoodless(shot,view,e,body);
+    if(hoodOn)body=await hoodless(shot,view,e,body,base);
     const bodyPic=shoes?await fittedFeet(shot,view,e,body,shoes,base.width):body;
     const drawBody=g=>g.drawImage(bodyPic,ox+ax,oy+ay,sw,sh);
     const ops=[],put=(kind,layer)=>ops.push({kind,layer,draw:g=>g.drawImage(layer,0,0)});

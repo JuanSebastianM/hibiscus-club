@@ -998,7 +998,7 @@ function drawGem(g,shot,view='front'){
 
 /* ---------- composition ---------- */
 function lookKey(shot,view='front'){
-  return [shot.doll,view,shot.outfit,shot.outfitTint,shot.shoes,shot.shoesTint,shot.hair,shot.hairColor,shot.earrings,shot.earringsTint,shot.necklace,shot.clip,shot.lips,shot.blush,shot.shadow,shot.gem,shot.nails,
+  return [shot.doll,view,shot.outfit,shot.outfitTint,shot.hood||'',shot.shoes,shot.shoesTint,shot.hair,shot.hairColor,shot.earrings,shot.earringsTint,shot.necklace,shot.clip,shot.lips,shot.blush,shot.shadow,shot.gem,shot.nails,
     shot.hat,shot.glasses,shot.bag,shot.toy].join('|');
 }
 /* ---------- accessories (catalog.js ACC, art/fit_acc.py) ----------
