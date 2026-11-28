@@ -53,7 +53,7 @@ function webpSize(buf) {
   return [buf.readUInt16LE(26) & 0x3fff, buf.readUInt16LE(28) & 0x3fff];
 }
 /* worn.js with the renderer it calls stubbed: `fail` makes every picture fail to load. */
-function loadWorn({ search = '', fail = false } = {}) {
+function loadWorn({ search = '', fail = false, extra = '' } = {}) {
   const lru = () => { const m = new Map(); return { get: k => m.get(k), set: (k, v) => (m.set(k, v), v), clear: () => m.clear() } };
   const ctx = {
     location: { search }, console: { warn() {} },
@@ -66,7 +66,7 @@ function loadWorn({ search = '', fail = false } = {}) {
     hairLayers: () => Promise.resolve({ back: null, front: null }), spriteItemLayer: () => Promise.resolve(null), clipSprite: () => Promise.resolve(null)
   };
   vm.createContext(ctx);
-  vm.runInContext(read('worn-data.js') + read('worn.js') + '\nthis.Worn=Worn;', ctx);
+  vm.runInContext(extra + read('worn-data.js') + read('worn.js') + '\nthis.Worn=Worn;', ctx);
   return ctx.Worn;
 }
 
@@ -193,4 +193,74 @@ test('the renderer asks worn.js first, composes at 2x for it, and the pages load
   }
   // the pilot never touches the save
   assert.doesNotMatch(read('worn.js'), /localStorage|hibiscus-club-v1/);
+});
+
+/* The colour maths of portrait.js (rgbToHsl, hslToRgb, hueDist, hueWeight, tintCanvas) on plain pixel buffers. */
+function colourCode() {
+  const src = read('portrait.js');
+  const pick = re => src.match(re)[0] + '\n';
+  return pick(/^function rgbToHsl\(r,g,b\)\{[\s\S]*?\n\}/m) + pick(/^function hslToRgb\(h,s,l\)\{[\s\S]*?\n\}/m) +
+    pick(/^const hueDist=.*$/m) + pick(/^function hueWeight\(h,range,feather=12\)\{[\s\S]*?\n\}/m) + pick(/^function tintCanvas\(src,t\)\{[\s\S]*?\n\}/m);
+}
+function colourMaths() {
+  const code = colourCode();
+  const ctx = {
+    makeCanvas: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    ctx2d: c => ({ drawImage: s => c.data.set(s.data), getImageData: () => ({ data: c.data }), putImageData: im => { c.data = im.data } })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code + 'this.rgbToHsl=rgbToHsl;this.hueDist=hueDist;this.tintCanvas=tintCanvas;', ctx);
+  return ctx;
+}
+
+test('every colourway recolours its garment on the worn path, front and side (test/fixtures/worn-garment.json)', () => {
+  const { rgbToHsl, hueDist, tintCanvas } = colourMaths();
+  const ctx = { location: { hostname: 'x' }, navigator: { languages: ['en'] }, localStorage: { getItem: () => null },
+    window: { dispatchEvent() {} }, document: { readyState: 'complete', addEventListener() {}, querySelectorAll: () => [] }, console };
+  vm.createContext(ctx);
+  vm.runInContext(read('i18n.js') + read('hair-fit.js') + read('catalog.js') + '\nthis.CATALOG=CATALOG;', ctx);
+  const samples = JSON.parse(readFileSync(new URL('test/fixtures/worn-garment.json', root), 'utf8'));
+  const D = wornData(), broken = [];
+  let checked = 0;
+  for (const doll of ['adult', 'little']) for (const id of Object.keys(D[doll])) {
+    const tints = (ctx.CATALOG.items[id]?.tints || []).filter(t => t.id !== 'original');
+    if (!tints.length) continue;
+    assert.ok(samples[doll]?.[id], `${doll} ${id}: garment samples (run art/worn_samples.py)`);
+    for (const view of ['front', 'left']) {
+      const hex = samples[doll][id][view], n = hex.length / 6, px = new Uint8ClampedArray(n * 4);
+      for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) px[i * 4 + c] = parseInt(hex.substr(i * 6 + c * 2, 2), 16); px[i * 4 + 3] = 255 }
+      for (const t of tints) {
+        const out = tintCanvas({ width: n, height: 1, data: px }, t).data;
+        let moved = 0, coloured = 0;
+        for (let i = 0; i < n; i++) {
+          const a = rgbToHsl(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]), b = rgbToHsl(out[i * 4], out[i * 4 + 1], out[i * 4 + 2]);
+          if (a[1] < .12) continue; coloured++;
+          if (hueDist(a[0], b[0]) > 15 || Math.abs(a[2] - b[2]) > .08) moved++;
+        }
+        checked++;
+        // at least a third of the garment's coloured pixels change (a print keeps its flowers, a top its trousers)
+        if (!coloured || moved / coloured < .33) broken.push(`${doll} ${id} ${view} ${t.id} ${coloured ? (moved / coloured).toFixed(2) : 'no colour'}`);
+      }
+    }
+  }
+  assert.ok(checked > 60, `${checked} colourways checked`);
+  assert.deepEqual(broken, []);
+});
+
+test('the colourway never takes her skin: a skin-coloured patch reaching the garment rim, never a yellow garment', () => {
+  const Worn = loadWorn({ extra: colourCode() });
+  const W = 60, H = 40, td = new Uint8ClampedArray(W * H * 4), od = new Uint8ClampedArray(W * H * 4);
+  const SKIN = [196, 132, 96], YELLOW = [236, 196, 70];
+  // her skin all round, a yellow garment block in the middle (x 10..49, y 8..31) whose mask also took in
+  // skin: a strip from its rim into it (a bare shoulder), and one pixel deep inside (a skin-toned print)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, g = x >= 10 && x < 50 && y >= 8 && y < 32;
+    const c = g ? ((x <= 20 && y === 20) || (x === 30 && y === 20) ? SKIN : YELLOW) : SKIN;
+    od.set([...c, 255], i); td.set([0, 0, 255, g ? 255 : 0], i);
+  }
+  Worn.keepSkin(td, od, W, H, 1);
+  const alpha = (x, y) => td[(y * W + x) * 4 + 3];
+  for (let x = 10; x <= 20; x++) assert.equal(alpha(x, 20), 0, `the skin strip from the rim is not garment (${x})`);
+  assert.equal(alpha(30, 20), 255, 'deep inside the garment the colourway stays');
+  for (let y = 8; y < 32; y++) for (let x = 10; x < 50; x++) if (!(x <= 20 && y === 20)) assert.equal(alpha(x, y), 255, `yellow kept at ${x},${y}`);
 });

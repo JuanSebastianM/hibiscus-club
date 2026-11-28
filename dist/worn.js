@@ -67,6 +67,29 @@ const Worn=(()=>{
       eyes:f.eyes&&f.eyes.map(P),cheeks:f.cheeks&&f.cheeks.map(([x,y,rx,ry])=>[(x+dx)*k,(y+dy)*k,rx*k,ry*k]),
       lips:f.lips&&P(f.lips),mouth:f.mouth&&P(f.mouth),lipBlur:(f.lipBlur??1.2)*k,lidBlur:(f.lidBlur||0)*k};
   };
+  /* Never tint her skin: a mask can take in skin from its rim (an off-shoulder neckline, where the base had
+     bodysuit), and a red or pink colourway's hue range reaches skin tones. Only her own skin colour (its hue
+     measured on this picture outside the garment), and only a patch of it that reaches the garment's edge
+     (4 doll px), so a yellow, peach or tan garment keeps its colourway everywhere. td: tinted pixels (alpha = garment), od: the
+     worn picture. Exposed for the tests. */
+  function keepSkin(td,od,W,H,k){
+    const hs=[];for(let i=0;i<td.length;i+=4*7){if(td[i+3]||od[i+3]<250)continue;const [h,s,l]=rgbToHsl(od[i],od[i+1],od[i+2]);if(s>.2&&l>.3&&l<.85&&(h<60||h>340))hs.push(h>180?h-360:h)}
+    if(hs.length<50)return;hs.sort((a,b)=>a-b);
+    const hm=hs[hs.length>>1],hw=Math.max(4,Math.min(8,(hs[Math.floor(hs.length*.9)]-hs[Math.floor(hs.length*.1)])));
+    const isSkin=i=>{const [h,s,l]=rgbToHsl(od[i*4],od[i*4+1],od[i*4+2]);return s>.25&&s<.92&&l>.3&&l<.8&&hueDist(h,hm)<=hw};
+    // seeds: skin-coloured garment pixels within r px of a pixel outside the garment (Chebyshev, rows then
+    // columns by prefix counts); from them the skin-coloured patch they belong to (a bare shoulder) goes whole
+    const r=Math.max(1,Math.round(4*k)),out=new Uint8Array(W*H),row=new Uint8Array(W*H),pre=new Int32Array(Math.max(W,H)+1);
+    for(let i=0;i<W*H;i++)out[i]=td[i*4+3]<128?1:0;
+    for(let y=0;y<H;y++){pre[0]=0;for(let x=0;x<W;x++)pre[x+1]=pre[x]+out[y*W+x];
+      for(let x=0;x<W;x++)row[y*W+x]=pre[Math.min(W,x+r+1)]-pre[Math.max(0,x-r)]>0?1:0}
+    const seen=new Uint8Array(W*H),q=[];
+    for(let x=0;x<W;x++){pre[0]=0;for(let y=0;y<H;y++)pre[y+1]=pre[y]+row[y*W+x];
+      for(let y=0;y<H;y++){const i=y*W+x;if(out[i]||pre[Math.min(H,y+r+1)]-pre[Math.max(0,y-r)]===0)continue;
+        if(isSkin(i)){seen[i]=1;q.push(i)}}}
+    while(q.length){const i=q.pop();td[i*4+3]=0;const x=i%W;
+      for(const j of [i-W,i+W,x>0?i-1:-1,x<W-1?i+1:-1])if(j>=0&&j<W*H&&!seen[j]&&!out[j]){seen[j]=1;if(isSkin(j))q.push(j)}}
+  }
   /* The worn picture with the colourway (garment pixels only, the mask), her makeup and nail polish, at
      full resolution; cached per look like the old body layer. */
   function wornBody(shot,view,e){
@@ -78,10 +101,8 @@ const Worn=(()=>{
       if(tinted){ // the colourway on the garment only (skin, lips and eyes stay)
         const t=tintCanvas(c,tint),tg=ctx2d(t);
         tg.globalCompositeOperation='destination-in';tg.imageSmoothingQuality='high';tg.drawImage(mask,0,0,t.width,t.height);
-        // never the skin: a mask can take in skin where the base had bodysuit (an off-shoulder neckline), and
-        // a red or pink colourway's hue range reaches skin tones
         const ti=tg.getImageData(0,0,t.width,t.height),td=ti.data,od=g.getImageData(0,0,c.width,c.height).data;
-        for(let i=0;i<td.length;i+=4){if(!td[i+3])continue;const r=od[i],gg=od[i+1],b=od[i+2];if(r>gg&&gg>b&&r>90&&(gg-b)>(r-gg)*.35&&(r-b)>40)td[i+3]=0}
+        keepSkin(td,od,t.width,t.height,k);
         tg.putImageData(ti,0,0);
         g.drawImage(t,0,0);
       }
@@ -580,9 +601,16 @@ const Worn=(()=>{
 
   /* ---------- the dressed doll as draw operations (as dollOps in portrait.js) ---------- */
   /* Hoods worn up (Little Me's poncho, raincoat and onesie: the delivered hood-up layer, `e.hood`). The beach
-     poncho wears it up by default, as on the old path; the others down. A look's `hood` ('up' | 'down') would
-     override that (no studio control yet). A hat wins: with a hat on, the hood is down. */
+     poncho wears it up by default, as on the old path; the others down (`hoodDefault`, catalog.js). A look's
+     `hood` ('up' | 'down', the studio's hood switch) overrides that. A hat wins: with a hat on, the hood is down.
+     The hood layer takes the outfit's colourway like the garment. */
   const HOOD_UP={little:new Set(['beach-poncho'])};
+  function hoodLayer(shot,e){
+    const tint=(catalogItem(shot.outfit).tints||[]).find(t=>t.id===shot.outfitTint);
+    if(!tint||tint.id==='original')return asset(e.hood.src);
+    return memo(cache,['hoodtint',e.hood.src,tint.id].join('|'),async()=>{const img=await asset(e.hood.src);
+      const c=makeCanvas(img.naturalWidth,img.naturalHeight);ctx2d(c).drawImage(img,0,0);return tintCanvas(c,tint)});
+  }
   /* Where the hood lies down on her back in the worn picture (doll-local; the right view mirrors the left about
      MIRROR 207): with the hood up it goes, and the garment below carries on up to the neckline (the hood-up
      layer covers that), so there is one hood, not two. */
@@ -664,7 +692,7 @@ const Worn=(()=>{
     if(hatFit?.cut)hair=await hatHair(doll,view,hair,shot,hatFit.cut,hat,base,hatFit.hairTune?.[shot.hair]);
     // a hood worn up hides her hair (but what shows in its face opening, the old path's for the poncho), her
     // earrings and clips, as on the old path
-    const hoodImg=hoodOn?await asset(e.hood.src):null;
+    const hoodImg=hoodOn?await hoodLayer(shot,e):null;
     if(hoodOn){const face=catalogItem('beach-poncho')?.fit?.[doll]?.[view]?.hood?.face||[];
       hair={...hair,back:null,shade:null,front:face.length&&hair.front?softClip(hair.front,ox,oy,face):null};earrings=null;clipLayer=null}
     const clipAt={...hairFit.clip,...(hatFit&&hatFit.clip===false||hoodOn?{hide:true}:{})},clipBehind=!!clipAt.behind;
@@ -713,7 +741,7 @@ const Worn=(()=>{
     try{return await build(shot,view,e)}
     catch(err){failed.add(e.src);if(typeof console!=='undefined')console.warn('worn art unavailable, old path:',e.src,err);return null}
   }
-  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,
+  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,keepSkin,
     enabled:()=>on,mode:()=>mode,ON,setEnabled(v){mode=v===true?"all":v===false?"off":v;on=mode!=="off";cards();for(const c of Object.values(dollCaches))c.clear();cache.clear()},
     _failed:failed};
 })();

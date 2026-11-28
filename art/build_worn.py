@@ -884,15 +884,125 @@ def ship_one(outfit, view, reg, pm_cache):
     return out
 
 
+def _hsl(rgb):
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    l, d = (mx + mn) / 2, mx - mn
+    s = np.where(d == 0, 0, d / (1 - np.abs(2 * l - 1) + 1e-9))
+    h = np.where(mx == r, ((g - b) / (d + 1e-9)) % 6, np.where(mx == g, (b - r) / (d + 1e-9) + 2, (r - g) / (d + 1e-9) + 4)) * 60
+    return h, s, l
+
+
+def _label(m):
+    """4-connected components of a boolean array (labels, sizes; label 0 = background)."""
+    from collections import deque
+    h, w = m.shape
+    lab = np.zeros((h, w), np.int32)
+    sizes = [0]
+    flat = m.ravel()
+    lf = lab.ravel()
+    for i0 in np.flatnonzero(flat).tolist():
+        if lf[i0]:
+            continue
+        n = len(sizes)
+        lf[i0] = n
+        q, c = deque([i0]), 0
+        while q:
+            i = q.popleft()
+            c += 1
+            y, x = divmod(i, w)
+            for j, ok in ((i - w, y > 0), (i + w, y < h - 1), (i - 1, x > 0), (i + 1, x < w - 1)):
+                if ok and flat[j] and not lf[j]:
+                    lf[j] = n
+                    q.append(j)
+        sizes.append(c)
+    return lab, np.array(sizes)
+
+
+# garments with much skin-coloured fabric (peach argyle, a tan vest, the crochet's bodysuit): on their card
+# picture only skin at the very rim goes, not every skin-coloured patch that reaches the rim
+THUMB_SKIN_TONED = {("adult", "crochet-cover-up"), ("adult", "plaid-knit-vest-set"), ("adult", "puffer-vest-slip-dress")}
+
+
+def thumb_alpha(worn, a, skin_hued, skin_toned=False):
+    """Clean the card picture's garment alpha: no bits of her skin at its rim (shoulders, arms, unless the
+    garment itself is skin-coloured), no specks or thin outline lines left from the base, and no holes where
+    the garment's own fabric was taken for body (light stripes, fleece, white collars). Holes that show her skin
+    (a mesh) stay open. Worked at half size, applied at full size."""
+    h, s_, l = _hsl(worn[..., :3])
+    op = worn[..., 3] > .98
+    b = a > .5
+    sk = op & ~b & (s_ > .2) & (l > .3) & (l < .85) & ((h < 60) | (h > 340))
+    hs = np.where(h[sk] > 180, h[sk] - 360, h[sk])
+    if hs.size > 200:
+        hm = float(np.median(hs))
+        hw = float(np.clip(np.percentile(hs, 90) - np.percentile(hs, 10), 4, 8))
+        hd = np.abs(((h - hm) + 180) % 360 - 180)
+        skin = (s_ > .25) & (s_ < .92) & (l > .3) & (l < .8) & (hd <= hw)
+    else:
+        skin = np.zeros_like(b)
+    out = ~b
+    rim = box_blur(out.astype(np.float32), 6) > 1e-4
+    if not skin_hued:
+        b &= ~(rim & skin)
+    if not skin_hued and not skin_toned:  # a skin patch reaching the rim (a bare shoulder) goes whole
+        hs2 = (b & skin)[::2, ::2]
+        lab, sizes = _label(hs2)
+        near = box_blur((~b[::2, ::2]).astype(np.float32), 1) > 1e-4  # next to what is not garment
+        touch = np.unique(lab[near & (lab > 0)])
+        drop = np.isin(lab, touch[touch > 0])
+        drop = np.repeat(np.repeat(drop, 2, 0), 2, 1)[:b.shape[0], :b.shape[1]]
+        b &= ~(box_blur(drop.astype(np.float32), 1) > 1e-4)
+    # opening (2 px): thin lines and specks go
+    b = box_blur((box_blur(b.astype(np.float32), 2) > .999).astype(np.float32), 2) > 1e-4
+    b &= a > .02 if not skin_hued else op
+    # components at half size
+    H, W = b.shape
+    hb = b[::2, ::2]
+    lab, sizes = _label(hb)
+    if len(sizes) > 1:
+        keep = sizes >= max(sizes[1:].max() * .02, 40)
+        keep[0] = False
+        hb = keep[lab]
+    # bites into the edge (closing, 40 px): only opaque fabric, never her skin
+    hsk0 = skin[::2, ::2] if not skin_hued else np.zeros_like(hb)
+    closed = box_blur((box_blur(hb.astype(np.float32), 20) > 1e-4).astype(np.float32), 20) > .999
+    bite = closed & ~hb & op[::2, ::2] & ~hsk0
+    if not skin_hued and not skin_toned and hs.size > 200:  # wider bites (a tee cut open to the neck): fabric
+        skinish = ((hd <= hw + 6) & (s_ > .12) & (l > .08) & (l < .92))[::2, ::2]  # that is nothing like her skin
+        bite |= (box_blur(hb.astype(np.float32), 15) > 1e-4) & ~hb & op[::2, ::2] & ~skinish
+    # holes: background components that do not touch the border, opaque in the picture, not her skin
+    lab, sizes = _label(~(hb | bite))
+    border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])).tolist())
+    hsk = (skin & ~np.zeros_like(skin))[::2, ::2] if not skin_hued else np.zeros_like(hb)
+    hop = op[::2, ::2]
+    fill = np.zeros_like(hb)
+    for n in range(1, len(sizes)):
+        if n in border:
+            continue
+        m = lab == n
+        if hop[m].mean() > .9 and hsk[m].mean() < .5:
+            fill |= m
+    fill |= bite
+    hb = hb | fill
+    full = np.repeat(np.repeat(hb, 2, 0), 2, 1)[:H, :W]
+    filled = np.repeat(np.repeat(fill, 2, 0), 2, 1)[:H, :W]
+    kept = full & ~filled
+    soft = box_blur(kept.astype(np.float32), 1)
+    return np.where(filled, worn[..., 3], np.minimum(a, soft * worn[..., 3]))
+
+
 def ship_thumb(outfit):
     """The outfit's card picture from the worn front view: the garment alone (worn where it differs from the
-    base, holes kept open, so no skin shows through a mesh), cropped, 320 px tall."""
+    base, cleaned by `thumb_alpha`: holes in the fabric closed, holes that show skin through a mesh kept open),
+    cropped, 320 px tall."""
     worn, base, f = worn_and_base(outfit, "front")
     d = np.abs(worn[..., :3] * worn[..., 3:4] - base[..., :3] * base[..., 3:4]).max(-1)
     if (DOLL, outfit) in REDRAWN:
         a = garment_mask(worn, base, f, True, (DOLL, outfit) in SKIN_HUED) * worn[..., 3]
     else:
         a = np.clip((d - .03) / .05, 0, 1) * worn[..., 3] if f < 1.01 else garment_mask(worn, base, f) * worn[..., 3]
+    a = thumb_alpha(worn, a, (DOLL, outfit) in SKIN_HUED, (DOLL, outfit) in THUMB_SKIN_TONED)
     out = worn.copy()
     out[..., 3] = a
     x0, y0, x1, y1 = bbox(a, .3)
