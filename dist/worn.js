@@ -7,58 +7,31 @@
    her old one to well under a doll pixel, so hair, faces, shoes, jewelry and accessories stay where they
    were fitted). Everything else she wears is drawn over it as on the old path.
 
-   The outfits and views in ON are worn this way by default; ?worn=0 in the address draws everything on
-   the old path (exactly as before), ?worn=1 uses every worn picture there is (review; Worn.setEnabled
-   in the labs). Everything else uses the old path, and a picture that fails to load falls back to the old
-   path for that outfit and view, so she is never drawn without an outfit and the bald base never shows.
+   Every outfit of both dolls is drawn this way (the flat outfit sprites and their fits are gone). A
+   picture that fails to load is asked for again, then she is drawn in a stand-in picture (see `ops`), so
+   she is never drawn without an outfit and the bald base never shows.
 
    Hooks (marked "worn.js" in portrait.js and puppet.js):
-   - dollOps(shot, view) asks Worn.ops(shot, view) first; it resolves to the same {ops, ...} as dollOps or
-     null (old path).
+   - dollOps(shot, view) is Worn.ops(shot, view): {ops, doll, view, origin, shoes, worn, fallback?}.
    - composeDoll(raw, view, scale): scale 2 composes on a 1200 x 2120 canvas (the same doll coordinates,
      the worn picture at its full resolution; the 1x layers are upscaled).
    - paintPortrait / paintPortraitParts draw at Worn.portraitScale(shot) (2 for a worn look), so the studio
      stage, booth and player card show the sharp picture at the same size on screen.
    - composeDollLayers: an op may carry `layers` (the puppet's split: body, outfit, near arm). */
 const Worn=(()=>{
-  /* Which worn art is used: ON lists, per doll and outfit, the views judged clearly better than the flat
-     outfit (they are used by default); ?worn=1 uses every worn picture there is (review), ?worn=0 none. */
-  const ALL4=['front','left','right','back'];
-  const ON={adult:{'tennis-dress':ALL4,'denim-jacket-skirt':ALL4,'crochet-cover-up':ALL4,'hibiscus-flares':ALL4,
-    // block C2 (redrawn bodies, fitted to the base at import)
-    'aqua-velour-tracksuit':ALL4,'baby-tee-cargo':ALL4,'black-flares-set':ALL4,'butterfly-satin-skirt':ALL4,'green-hibiscus-sundress':ALL4,
-    'lilac-satin-bow-dress':ALL4,'pink-velour-cargo':ALL4,'sarong-swimsuit':ALL4,'sequin-halter-dress':ALL4,'tankini-board-shorts':ALL4,
-    // block C3
-    'puffer-vest-slip-dress':ALL4,'plaid-knit-vest-set':ALL4,'hoodie-dress-leg-warmers':ALL4,'denim-overall-dress':ALL4},
-    // Little Me: her whole wardrobe (block C for Little Me, at 2x)
-    little:{'ballet-wrap-set':ALL4,'beach-poncho':ALL4,'bear-onesie':ALL4,'denim-overalls':ALL4,'dino-romper':ALL4,'lilac-cord-pinafore':ALL4,'mint-cardigan-dress':ALL4,'pink-gingham-bow-dress':ALL4,'rainbow-tutu-tee':ALL4,'raincoat-set':ALL4,'rash-guard-set':ALL4,'ruffle-swimsuit':ALL4,'star-pajamas':ALL4,'tulle-party-dress':ALL4,'yellow-dot-dress':ALL4}};
-  const q=typeof location!=='undefined'?location.search:'';
-  let mode=/[?&]worn=1\b/.test(q)?'all':/[?&]worn=0\b/.test(q)?'off':'default';
-  let on=mode!=='off';
-  const allowed=(doll,outfit,view)=>mode==='all'||(mode==='default'&&!!ON[doll]?.[outfit]?.includes(view));
   const config={sharpPuppet:true}; // the puppet's garment textures at full resolution
   const failed=new Set();
   const data=()=>typeof WORN_DATA!=='undefined'?WORN_DATA:null;
   const cache=lruCache(8); // full-resolution bodies (about 5.5 MB each): the worn picture and its feet in shoes
   function entry(doll,outfit,view){const D=data();return D?.[doll]?.[outfit]?.[view]||null}
-  /* The worn art for this look and view, or null (old path). */
+  /* The worn art for this look and view, or null (no picture, or it failed to load this session). */
   function use(shot,view){
-    if(!on||!allowed(shot.doll,shot.outfit,view))return null;
     const e=entry(shot.doll,shot.outfit,view);
     return e&&!failed.has(e.src)?e:null;
   }
-  /* Portrait canvas scale for a look: 2 when its outfit uses worn art (in any view), else 1. */
-  function portraitScale(shot){if(!on)return 1;let s=1;for(const v of CATALOG_VIEWS)if(allowed(shot.doll,shot.outfit,v)){const e=entry(shot.doll,shot.outfit,v);if(e)s=Math.max(s,e.k||data().scale)}return s}
+  /* Portrait canvas scale for a look: the scale of its outfit's worn art (2). */
+  function portraitScale(shot){let s=1;for(const v of CATALOG_VIEWS){const e=entry(shot.doll,shot.outfit,v);if(e)s=Math.max(s,e.k||data().scale)}return s}
   const CATALOG_VIEWS=['front','left','right','back'];
-  /* With the flag on, the outfit cards show the garment as it is now drawn (the worn front view's
-     garment), not the old flat sprite, so the card matches what she puts on. */
-  const oldThumbs=new Map();
-  function cards(){
-    if(typeof CATALOG==='undefined'||!data()?.thumbs)return;
-    for(const [doll,list] of Object.entries(data().thumbs))for(const [id,src] of Object.entries(list)){const it=CATALOG.items[id];if(!it||!it.dolls?.includes(doll))continue;
-      if(!oldThumbs.has(id))oldThumbs.set(id,it.thumb);it.thumb=on&&allowed(doll,id,"front")?src:oldThumbs.get(id)}
-  }
-  cards();
 
   /* ---------- the body picture ---------- */
   const scaleFace=(f,k,dx,dy)=>{
@@ -605,6 +578,9 @@ const Worn=(()=>{
      `hood` ('up' | 'down', the studio's hood switch) overrides that. A hat wins: with a hat on, the hood is down.
      The hood layer takes the outfit's colourway like the garment. */
   const HOOD_UP={little:new Set(['beach-poncho'])};
+  /* the face opening of a hood worn up (doll-local, soft-edged): her hair shows only inside it */
+  const HOOD_FACE={little:{front:[{ellipse:[203,128,70,86],feather:3}],left:[{ellipse:[28,132,60,84],feather:3}],
+    right:[{ellipse:[179,132,60,84],feather:3}],back:[]}};
   function hoodLayer(shot,e){
     const tint=(catalogItem(shot.outfit).tints||[]).find(t=>t.id===shot.outfitTint);
     if(!tint||tint.id==='original')return asset(e.hood.src);
@@ -690,10 +666,9 @@ const Worn=(()=>{
       glassItem?.fit?.[doll]?.[view]?.lens?accLayer(doll,view,glassItem.id,'lens'):null,
       heldFit?accLayer(doll,view,bagItem.id):null]);
     if(hatFit?.cut)hair=await hatHair(doll,view,hair,shot,hatFit.cut,hat,base,hatFit.hairTune?.[shot.hair]);
-    // a hood worn up hides her hair (but what shows in its face opening, the old path's for the poncho), her
-    // earrings and clips, as on the old path
+    // a hood worn up hides her hair (but what shows in its face opening, HOOD_FACE), her earrings and clips
     const hoodImg=hoodOn?await hoodLayer(shot,e):null;
-    if(hoodOn){const face=catalogItem('beach-poncho')?.fit?.[doll]?.[view]?.hood?.face||[];
+    if(hoodOn){const face=HOOD_FACE[doll]?.[view]||[];
       hair={...hair,back:null,shade:null,front:face.length&&hair.front?softClip(hair.front,ox,oy,face):null};earrings=null;clipLayer=null}
     const clipAt={...hairFit.clip,...(hatFit&&hatFit.clip===false||hoodOn?{hide:true}:{})},clipBehind=!!clipAt.behind;
     const proc=clipItem?.proc&&!clipAt.hide?clipItem.proc:0;
@@ -736,12 +711,29 @@ const Worn=(()=>{
     if(hat)put('hat',hat);
     return {ops,doll,view,origin:[ox,oy],shoes,worn:e};
   }
-  async function ops(shot,view){
-    const e=use(shot,view);if(!e)return null;
+  /* The dressed doll for this look and view. Every outfit is worn art, so when a picture cannot load she is
+     never left without one: the same picture is asked for again once, then she is drawn in the default
+     outfit's picture for that view (its front picture is loaded with the game), then in the front view of
+     her own outfit, then in the default outfit's front view. A stand-in result carries `fallback` (the
+     renderer does not keep it, so the next draw tries her own picture again). */
+  async function attempt(shot,view){
+    const e=entry(shot.doll,shot.outfit,view);if(!e||failed.has(e.src))return null;
     try{return await build(shot,view,e)}
-    catch(err){failed.add(e.src);if(typeof console!=='undefined')console.warn('worn art unavailable, old path:',e.src,err);return null}
+    catch(err){
+      try{return await build(shot,view,e)} // once more: a dropped request
+      catch(err2){failed.add(e.src);setTimeout(()=>failed.delete(e.src),30000);
+        if(typeof console!=='undefined')console.warn('worn art unavailable, drawing a stand-in:',e.src,err2);return null}
+    }
   }
-  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,keepSkin,
-    enabled:()=>on,mode:()=>mode,ON,setEnabled(v){mode=v===true?"all":v===false?"off":v;on=mode!=="off";cards();for(const c of Object.values(dollCaches))c.clear();cache.clear()},
-    _failed:failed};
+  async function ops(shot,view){
+    const own=await attempt(shot,view);if(own)return own;
+    const def=typeof defaultLook==='function'?defaultLook(shot.doll).outfit:null;
+    const tries=[[def,view],[shot.outfit,'front'],[def,'front']].filter(([o,v],i,a)=>o&&!(o===shot.outfit&&v===view)&&a.findIndex(([o2,v2])=>o2===o&&v2===v)===i);
+    for(const [outfit,v] of tries){
+      const r=await attempt({...shot,outfit,outfitTint:outfit===shot.outfit?shot.outfitTint:'original',hood:outfit===shot.outfit?shot.hood:undefined},v);
+      if(r)return {...r,fallback:true};
+    }
+    throw new Error('no worn picture could be loaded for '+shot.doll+' '+shot.outfit+' '+view);
+  }
+  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,keepSkin,_failed:failed};
 })();

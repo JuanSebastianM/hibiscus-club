@@ -1,5 +1,8 @@
-"""Fit the second wardrobe (pack2 outfits, with the round 2 redraws where they won) on the base dolls in
-all four views, and ship the game-size sprites.
+"""Fit the second wardrobe's shoes on the base dolls in all four views, and ship the game-size sprites.
+
+The outfits of this wardrobe are dressed-doll art now (art/build_worn.py, dist/worn.js): their flat sprites,
+fits and card pictures were removed, and main() writes and ships only the shoes. The outfit fitting below
+(CONFIG, build, gen_piece and its helpers) is kept for reference only; nothing runs it.
 
 Usage (from the repo root):
     python3 -I art/fit_wear.py            write the generated block in dist/catalog.js
@@ -14,7 +17,7 @@ from where their boxes sit on the sheet (`dtop` corrects a view by a few px wher
 k and top were read by matching the garment's shoulders, waist, hem and cuffs to the doll's (see the
 overlay contact sheets in art/lab.html?sheet=wear), then corrected by eye.
 
-Each row of the sprite is then warped onto the body (as art/fit_views.py does for the first wardrobe):
+Each row of the sprite is then warped onto the body:
 * hug [(dollY0, dollY1, m0, m1)]: inside these doll rows the garment's own span is stretched onto the
   doll's span plus margins (m0 outer-left / m1 outer-right, doll px). Front and back: the span through
   the body's centre line (the torso without the arms below the armpits; at the legs, both legs); the
@@ -959,7 +962,7 @@ def build_shoe(iid, c, doll):
 
 
 def main(argv):
-    wear = build()
+    wear = {}  # outfits: dressed-doll art only (art/build_worn.py); build() is no longer run
     for iid, c in SHOES.items():
         cat = MAN[c["src"]][iid]["category"]
         wear[iid] = build_shoe(iid, c, cat.split("-")[1])

@@ -109,25 +109,15 @@ const sheets={
       L('little',{outfit:'lilac-cord-pinafore',hair:'curly-buns',shoes:'white-velcro-sneakers',clip:'satin-bow',earrings:'pearl-studs',gem:'butterfly',backdrop:3}),
       L('adult',{outfit:'green-hibiscus-sundress',hair:'long-waves',hairColor:'chestnut',shoes:'lilac-mary-jane-heels',necklace:'butterfly-necklace',earrings:'heart-studs',clip:'hibiscus-clip',lips:'rose-nude',blush:'rose',backdrop:1})];
     for(const look of looks){const c=document.createElement('canvas');await paintPortrait(c,look,q.get('postcard')==='1');c.style.width=(c.width*scale)+'px';const f=document.createElement('figure');const cap=document.createElement('figcaption');cap.textContent=look.doll+' '+look.outfit+' bd'+look.backdrop;f.append(c,cap);section.append(f)}},
-  async parts(){for(const d of dolls){heading('Limb parts · '+d);for(const it of catalogOptions('outfit',d)){if(!want(it.id))continue;
-    const fit=it.fit[d].front;await tile(it.id,L(d,{outfit:it.id,shoes:'none',necklace:'none',...extra}),{...opt,zoom:zoom||[-40,150,480,420],scale:zoom?scale:1});
-    const t=section.lastChild.querySelector('canvas'),g=t.getContext('2d');const [zx,zy]=zoom||[-40,150];const sc=zoom?scale:1;
-    g.save();g.scale(sc,sc);g.translate(-zx,-zy);g.lineWidth=1.5/sc;
-    for(const pc of fit.pieces)for(const p of pc.parts||[]){
-      g.save();g.translate(p.to[0],p.to[1]);g.rotate(p.rot*Math.PI/180);g.scale(p.scale[0],p.scale[1]);g.translate(-p.pivot[0],-p.pivot[1]);
-      g.beginPath();p.poly.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.restore();g.strokeStyle='red';g.stroke();
-      g.fillStyle='yellow';g.beginPath();g.arc(p.to[0],p.to[1],3,0,7);g.fill();}
-    g.restore();}}},
   async one(){heading('One');await tile(q.get('label')||'look',L(dolls[0],extra),{...opt,view:q.get('view')||'front'})},
-  /* worn: the round 3 pilot (dist/worn.js), each outfit with dressed-doll art on the old path and worn, four
-     views, composed at 2x (scale=1 shows them at full resolution); look={...} adds hair, shoes, accessories */
-  async worn(){const wanted=Worn.mode(),[x,y,w,h]=[60,100,480,940];
-    for(const d of dolls)for(const id of Object.keys(WORN_DATA[d]||{}))if(want(id)){heading('Worn · '+d+' · '+id+' · old path, then worn');
-      for(const on of [false,true]){Worn.setEnabled(on);for(const v of CATALOG.views){const c=await composeDoll(L(d,{outfit:id,...extra}),v,2);
+  /* worn: every outfit's dressed-doll art (dist/worn.js) in four views, composed at 2x (scale=1 shows them at
+     full resolution); look={...} adds hair, shoes, accessories */
+  async worn(){const [x,y,w,h]=[60,100,480,940];
+    for(const d of dolls)for(const id of Object.keys(WORN_DATA[d]||{}))if(want(id)){heading('Worn · '+d+' · '+id);
+      for(const v of CATALOG.views){const c=await composeDoll(L(d,{outfit:id,...extra}),v,2);
         const t=document.createElement('canvas');t.width=w*2*scale;t.height=h*2*scale;const g=t.getContext('2d');g.fillStyle=q.get('bg')||'#cfe6d4';g.fillRect(0,0,t.width,t.height);
         g.imageSmoothingQuality='high';g.drawImage(c,x*2,y*2,w*2,h*2,0,0,t.width,t.height);
-        const f=document.createElement('figure'),cap=document.createElement('figcaption');cap.textContent=(on?'worn ':'old ')+v;f.append(t,cap);section.append(f)}}}
-    Worn.setEnabled(wanted)},
+        const f=document.createElement('figure'),cap=document.createElement('figcaption');cap.textContent=v;f.append(t,cap);section.append(f)}}},
 };
 /* ---------- view sheets ---------- */
 const views=q.get('views')?q.get('views').split(','):['left','right','back'];

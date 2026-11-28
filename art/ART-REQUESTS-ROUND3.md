@@ -83,18 +83,19 @@ These cost the most work at import; please treat them as hard requirements.
 
 ## Reminder: clean-up once every outfit is on the new art
 
-Do this only when both wardrobes (Grown-up and Little Me) are fully on the dressed-doll art and
-have been play-tested:
+Done: both wardrobes (Grown-up and Little Me) are on the dressed-doll art and were play-tested.
 
-- Remove the old flat outfit pictures, which are then only reachable with `?worn=0`: the outfit
-  files in `dist/assets/items/outfits-adult/`, `dist/assets/items/outfits-little/`,
-  `dist/assets/items/views/outfits-*/`, and the outfit files in `dist/assets/wear/` and
-  `dist/assets/wear/thumbs/` (about 1.5 MB for the Grown-up alone). Keep shoes, hair, jewelry and
-  accessories, and keep `dist/assets/dolls/`, which the animated doll still uses.
-- Remove the `?worn=0` switch and the flat outfit code path with them, and update the tests and
-  the README.
-- Decide whether to keep the lossless art sources in `art/source/round3/` in the repository
-  (about 120 MB) or move them out.
+- [x] Removed the old flat outfit pictures: the outfit files in `dist/assets/items/outfits-adult/`,
+  `dist/assets/items/outfits-little/`, `dist/assets/items/views/outfits-*/`, and the outfit files in
+  `dist/assets/wear/` and `dist/assets/wear/thumbs/` (185 files, 3.4 MB; with the code and manifest
+  entries about 3.8 MB). Shoes, hair, jewelry and accessories are kept, and `dist/assets/dolls/`, which
+  the animated doll still uses, and the raised-arm pose art.
+- [x] Removed the `?worn=0` switch and the flat outfit code path with them (the outfit fits in
+  `catalog.js`, `outfitLayer` and the bodysuit repairs in `portrait.js`, `art/fit_views.py`; `fit_wear.py`
+  writes only the shoes), and updated the tests and the README. A worn picture that fails to load is
+  retried, then a stand-in worn picture is drawn (the default outfit's), so she is never bald.
+- [ ] Open decision: whether to keep the lossless art sources in `art/source/round3/` in the repository
+  (about 120 MB) or move them out. Nothing was moved or deleted.
 
 ## Shared rules (paste before every block)
 

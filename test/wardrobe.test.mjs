@@ -130,25 +130,16 @@ const NEW_SHOES = {
 };
 const exists = p => { try { readFileSync(new URL(p, dist)); return true } catch { return false } };
 
-test('every new outfit has art and a fit in all four views on its own doll only', () => {
+test('every new outfit is offered on its own doll only, with a theme and its worn card picture', () => {
   const { CATALOG, catalogOptions } = loadWardrobe();
   for (const [doll, ids] of Object.entries(NEW_OUTFITS)) for (const id of ids) {
     const it = CATALOG.items[id];
     assert.ok(it && it.category === 'outfit', id);
     assert.deepEqual([...it.dolls], [doll], `${id} is for ${doll} only`);
-    assert.ok(catalogOptions('outfit', doll).includes(it), `${id} offered to ${doll}`);
+    for (const view of CATALOG.views) assert.ok(catalogOptions('outfit', doll, view).includes(it), `${id} offered to ${doll} (${view})`);
     assert.ok(CATALOG.themes.includes(it.theme), `${id} theme`);
-    assert.ok(exists(it.thumb), `${id} card picture`);
-    for (const view of CATALOG.views) {
-      const f = it.fit[doll][view];
-      assert.ok(f && f.pieces.length, `${id} ${view} fit`);
-      for (const p of f.pieces) {
-        const src = p.part === 'main' ? it.art[view].main : it.art[view].parts[p.part];
-        assert.ok(src && exists(src), `${id} ${view} ${p.part} sprite`);
-        assert.ok(p.warp ? p.warp.every(r => r.length === 6 && r.every(Number.isFinite)) : [p.x, p.y, p.w].every(Number.isFinite), `${id} ${view} ${p.part} placement`);
-      }
-      assert.ok(f.skin?.length, `${id} ${view}: the bodysuit is repainted wherever the outfit lets it show`);
-    }
+    assert.ok(exists(it.thumb) && it.thumb.startsWith('assets/worn/thumbs/'), `${id} card picture`);
+    assert.equal(it.fit, undefined, `${id}: dressed-doll art only (worn.js), no flat fit`);
   }
 });
 

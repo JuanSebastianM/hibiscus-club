@@ -1,8 +1,8 @@
 // Run with `node --test` from the repository root (Node 18+, no packages).
 // Dressed dolls in high resolution (round 3, dist/worn.js, dist/worn-data.js, art/build_worn.py): the art,
 // masks and no-arm side views on disk at the size the data says, the registration of each doll's new base
-// to the old one, the approved outfits on by default in all four views (?worn=0 turns them off, ?worn=1
-// shows every worn picture), and the old path when art is missing.
+// to the old one, every outfit worn in all four views (the flat outfit path is gone), and the stand-in
+// picture when one cannot load.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -30,11 +30,12 @@ const LITTLE_NOT_DEFAULT = [];
 const OUTFITS = { adult: PILOT, little: LITTLE };
 const HEIGHT = { adult: 873, little: 863 };
 
-/* Every Grown-up outfit in the catalog (items written inline and the generated pack entries). */
+/* Every outfit of a doll in the catalog (items written inline and the second wardrobe's WORN_OUTFITS). */
 function CATALOG_ADULT_OUTFITS(doll = 'adult') {
   const c = read('catalog.js'), ids = new Set();
   for (const m of c.matchAll(new RegExp(`\\{id:'([a-z-]+)',category:'outfit',dolls:\\['${doll}'\\]`, 'g'))) ids.add(m[1]);
-  for (const m of c.matchAll(new RegExp(`"([a-z-]+)":\\{"cat":"outfits-${doll}"`, 'g'))) ids.add(m[1]);
+  const worn = c.match(/^const WORN_OUTFITS=\[.*\];$/m)[0];
+  for (const m of worn.matchAll(new RegExp(`\\['([a-z-]+)','${doll}'\\]`, 'g'))) ids.add(m[1]);
   return [...ids];
 }
 function wornData() {
@@ -58,8 +59,9 @@ function loadWorn({ search = '', fail = false, extra = '' } = {}) {
   const ctx = {
     location: { search }, console: { warn() {} },
     lruCache: lru, dollCaches: { doll: lru(), body: lru() },
-    memo: (c, k, make) => { let p = c.get(k); if (!p) { p = Promise.resolve().then(make); c.set(k, p) } return p },
-    asset: src => fail ? Promise.reject(new Error('missing ' + src)) : Promise.resolve({ naturalWidth: 2, naturalHeight: 2 }),
+    memo: (c, k, make) => { let p = c.get(k); if (!p) { p = Promise.resolve().then(make); c.set(k, p); p.catch(() => { if (c.get(k) === p) c.set(k, undefined) }) } return p },
+    asset: src => (typeof fail === 'function' ? fail(src) : fail) ? Promise.reject(new Error('missing ' + src)) : Promise.resolve({ naturalWidth: 2, naturalHeight: 2 }),
+    defaultLook: doll => ({ outfit: doll === 'little' ? 'yellow-dot-dress' : 'hibiscus-flares' }), setTimeout: () => 0,
     catalogItem: id => ({ id, tints: [], fit: { adult: Object.fromEntries(VIEWS.map(v => [v, { clip: {} }])) } }),
     dollView: () => ({ origin: [100, 145], art: 'x' }), bodyKey: (s, v) => s.outfit + '|' + v,
     spriteCanvas: () => Promise.resolve({ width: 397 }), shoeLayers: () => Promise.resolve(null),
@@ -152,38 +154,47 @@ test('each doll\'s new base registers to her old one: one scale, and every regio
   }
 });
 
-test('the approved outfits are worn by default in every view; ?worn=0 is the old path; other outfits the old path', () => {
-  const on = loadWorn(), off = loadWorn({ search: '?worn=0' }), all = loadWorn({ search: '?worn=1' });
-  for (const id of PILOT) for (const view of VIEWS) assert.ok(all.use({ doll: 'adult', outfit: id }, view), `?worn=1 ${id} ${view}`);
-  for (const id of PILOT) for (const view of VIEWS) {
-    if (NOT_DEFAULT.includes(id)) { assert.equal(on.use({ doll: 'adult', outfit: id }, view), null, `${id} ${view} flat by default`); continue }
-    assert.ok(on.use({ doll: 'adult', outfit: id }, view), `${id} ${view}`);
-    assert.equal(off.use({ doll: 'adult', outfit: id }, view), null);
+test('every outfit is worn art in every view, for its own doll only (the flat outfit path is gone)', () => {
+  const W = loadWorn();
+  for (const doll of ['adult', 'little']) {
+    const ids = CATALOG_ADULT_OUTFITS(doll);
+    assert.deepEqual([...ids].sort(), [...OUTFITS[doll]].sort(), `${doll}: the catalog's outfits are the worn ones`);
+    for (const id of ids) for (const view of VIEWS) assert.ok(W.use({ doll, outfit: id }, view), `${doll} ${id} ${view}`);
+    assert.equal(W.portraitScale({ doll, outfit: ids[0] }), 2);
   }
-  assert.equal(on.portraitScale({ doll: 'adult', outfit: 'tennis-dress' }), 2);
-  
-  assert.equal(on.portraitScale({ doll: 'little', outfit: 'tennis-dress' }), 1);
-  assert.equal(off.portraitScale({ doll: 'adult', outfit: 'tennis-dress' }), 1);
-  for (const id of CATALOG_ADULT_OUTFITS().filter(id => !NOT_DEFAULT.includes(id))) assert.ok(on.use({ doll: 'adult', outfit: id }, 'front'), `every Grown-up outfit is worn: ${id}`);
-  assert.equal(on.use({ doll: 'little', outfit: 'tennis-dress' }, 'front'), null);
-  for (const id of LITTLE) for (const view of VIEWS) assert.ok(on.use({ doll: 'little', outfit: id }, view), `little ${id} ${view}`);
-  assert.equal(on.portraitScale({ doll: 'little', outfit: 'dino-romper' }), 2, 'Little Me at 2x too');
-  const little = CATALOG_ADULT_OUTFITS('little');
-  assert.equal(little.length, 15);
-  for (const id of little.filter(id => !LITTLE_NOT_DEFAULT.includes(id))) assert.ok(on.use({ doll: 'little', outfit: id }, 'front'), `every Little Me outfit is worn: ${id}`);
+  assert.equal(W.use({ doll: 'little', outfit: 'tennis-dress' }, 'front'), null);
+  // no switch back to flat sprites, and their files are gone
+  const w = read('worn.js'), c = read('catalog.js');
+  assert.doesNotMatch(w, /worn=0|worn=1|setEnabled/);
+  assert.doesNotMatch(c, /outfits-(adult|little)|fit_views|VFX|NECK_BEHIND/);
+  for (const dir of ['assets/items/outfits-adult', 'assets/items/outfits-little', 'assets/items/views/outfits-adult', 'assets/items/views/outfits-little'])
+    assert.ok(!existsSync(new URL(dir, dist)), `${dir} removed`);
+  for (const doll of ['adult', 'little']) for (const id of OUTFITS[doll]) {
+    assert.ok(!existsSync(new URL(`assets/wear/thumbs/${id}.webp`, dist)), `${id}: no flat card picture`);
+    for (const view of VIEWS) assert.ok(!existsSync(new URL(`assets/wear/${id}-${view}.webp`, dist)), `${id} ${view}: no flat sprite`);
+  }
 });
 
-test('when the worn picture cannot load, that outfit and view go back to the old path (never a bald doll)', async () => {
-  const W = loadWorn({ fail: true });
-  const shot = { doll: 'adult', outfit: 'tennis-dress', hair: 'long-waves', shoes: 'none', necklace: 'none', earrings: 'none', clip: 'none' };
-  assert.equal(await W.ops(shot, 'front'), null, 'ops falls back');
-  assert.equal(W.use(shot, 'front'), null, 'and remembers it');
-  assert.ok(W.use(shot, 'left'), 'other views still try');
-});
-
-test('the renderer asks worn.js first, composes at 2x for it, and the pages load it after portrait.js', () => {
+test('when a worn picture cannot load she is never left without an outfit: retry, then a stand-in picture', async () => {
+  const asked = [];
+  const W = loadWorn({ fail: src => (asked.push(src), true) });
+  const shot = { doll: 'adult', outfit: 'tennis-dress', outfitTint: 'mint', hair: 'long-waves', shoes: 'none', necklace: 'none', earrings: 'none', clip: 'none' };
+  await assert.rejects(W.ops(shot, 'left'), /no worn picture/, 'nothing at all to draw: an error, never a bald or flat doll');
+  const D = wornData(), worn = src => asked.indexOf(src);
+  const own = worn(D.adult['tennis-dress'].left.src), def = worn(D.adult['hibiscus-flares'].left.src),
+    ownFront = worn(D.adult['tennis-dress'].front.src), defFront = worn(D.adult['hibiscus-flares'].front.src);
+  assert.ok(own >= 0 && asked.filter(x => x === D.adult['tennis-dress'].left.src).length === 2, 'her own picture, asked for twice');
+  assert.ok(own < def && def < ownFront && ownFront < defFront, 'then the default outfit in that view, her outfit from the front, the default from the front');
+  assert.equal(W.use(shot, 'left'), null, 'a picture that failed is not asked for again at once');
+  // the renderer: dollOps is worn.js, and a stand-in is not kept in the doll cache
   const p = read('portrait.js');
-  assert.match(p, /async function dollOps\(shot,view\)\{\n  if\(typeof Worn!=='undefined'\)\{const w=await Worn\.ops\(shot,view\);if\(w\)return w\}/);
+  assert.match(p, /async function dollOps\(shot,view\)\{return Worn\.ops\(shot,view\)\}/);
+  assert.match(p, /if\(fallback\)setTimeout\(\(\)=>dollCaches\.doll\.set\(key,undefined\),0\)/);
+  assert.doesNotMatch(p, /function outfitLayer|function coverBodysuit|function bareThighs/);
+});
+
+test('the renderer composes at 2x for worn art, and the pages load worn.js after portrait.js', () => {
+  const p = read('portrait.js');
   assert.match(p, /function composeDoll\(raw,view='front',scale=1\)/);
   assert.match(p, /Worn\.portraitScale\(shot\)/);
   for (const page of ['dist/index.html', 'art/lab.html', 'art/puppet-lab.html']) {
@@ -191,7 +202,7 @@ test('the renderer asks worn.js first, composes at 2x for it, and the pages load
     const i = html.indexOf('portrait.js'), d = html.indexOf('worn-data.js'), w = html.indexOf('worn.js"');
     assert.ok(i > 0 && d > i && w > d, `${page} loads worn-data.js and worn.js after portrait.js`);
   }
-  // the pilot never touches the save
+  // worn.js never touches the save
   assert.doesNotMatch(read('worn.js'), /localStorage|hibiscus-club-v1/);
 });
 

@@ -249,14 +249,6 @@ function dollLayer(doll,view='front'){
   const [ox,oy]=dollView(doll,view).origin;g.translate(ox,oy);g.imageSmoothingQuality='high';
   return [c,g];
 }
-/* Copy the parts of a layer inside doll-local shapes into a new layer (and clear them in the source). */
-function splitLayer(doll,view,c,shapes){
-  const [out,og]=dollLayer(doll,view),g=c.getContext('2d');
-  og.save();og.beginPath();shapes.forEach(s=>shapePathInto(og,s));og.clip();og.setTransform(1,0,0,1,0,0);og.drawImage(c,0,0);og.restore();
-  const [ox,oy]=dollView(doll,view).origin;
-  g.save();g.setTransform(1,0,0,1,ox,oy);g.beginPath();shapes.forEach(s=>shapePathInto(g,s));g.clip();g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,c.width,c.height);g.restore();
-  return out;
-}
 /* Erase doll-local shapes from a layer. */
 function eraseShapes(doll,view,c,shapes){
   const g=c.getContext('2d'),[ox,oy]=dollView(doll,view).origin;
@@ -268,50 +260,6 @@ function eraseShapes(doll,view,c,shapes){
 }
 
 /* ---------- item layers ---------- */
-/* Outfit: {front, back, over}. `back` = pixels inside fit.behind (hoods, back collars) drawn behind the
-   body; `over` = cut-out parts flagged over:true (side-view sleeves) drawn after the near arm. */
-function outfitLayer(doll,view,id,tintId){
-  const item=catalogItem(id),fit=item?.fit?.[doll]?.[view];
-  if(!fit)return Promise.reject(new Error('Outfit '+id+' does not fit '+doll+' '+view));
-  return memo(dollCaches.layer,['outfit',doll,view,id,tintId].join('|'),async()=>{
-    const [c,g]=dollLayer(doll,view);let over=null,og=null;
-    for(const piece of fit.pieces){
-      let src=await itemSprite(item,view,piece.part,tintId);
-      const parts=piece.parts||[];
-      // a part may take its pixels from another view's sprite of the same piece (p.view, e.g. plain
-      // body fabric from the back to fill in behind a side sleeve that was moved onto the arm)
-      const psrc=new Map();for(const p of parts)psrc.set(p,p.view?await itemSprite(item,p.view,piece.part,tintId):src);
-      const body=maskSprite(src,{cut:parts.filter(p=>!p.view).map(p=>p.cut||p.poly).concat(piece.cut||[]),keep:piece.keep,feather:piece.cutFeather});
-      for(const p of parts.filter(p=>p.under))drawPiece(g,psrc.get(p),p);
-      drawFitted(g,body,piece);
-      for(const p of parts.filter(p=>!p.under&&!p.over))drawPiece(g,psrc.get(p),p);
-      for(const p of parts.filter(p=>p.over)){if(!over)[over,og]=dollLayer(doll,view);drawPiece(og,psrc.get(p),p)}
-    }
-    if(fit.erase)eraseShapes(doll,view,c,fit.erase);
-    // patch: inside `shape` (doll-local, feathered) the garment is replaced by its own pixels from `from`
-    // (dx, dy) away, e.g. the end-on opening of a side-view puff sleeve closed with the puff above it
-    // (from omitted: filled row by row from the fabric just left and right of the shape, a smooth closed
-    // surface)
-    for(const pt of fit.patch||[]){
-      if(pt.from){const src=makeCanvas(c.width,c.height);src.getContext('2d').drawImage(c,pt.from[0],pt.from[1]);
-        const m=softClip(src,...dollView(doll,view).origin,[pt.shape]);eraseShapes(doll,view,c,[pt.shape]);c.getContext('2d').drawImage(m,0,0);continue}
-      const g2=c.getContext('2d'),W=c.width,H=c.height,im=g2.getImageData(0,0,W,H),d=im.data;
-      const [ox,oy]=dollView(doll,view).origin,m=shapeMask(W,H,[{...pt.shape,feather:0}].map(s=>{const q={...s};if(q.ellipse)q.ellipse=[q.ellipse[0]+ox,q.ellipse[1]+oy,...q.ellipse.slice(2)];if(q.poly)q.poly=q.poly.map(([x,y])=>[x+ox,y+oy]);return q}),pt.shape.feather||0);
-      const avg=(x,y,dir)=>{const s=[0,0,0];let n=0;for(let k=1;k<=4;k++){const q=(y*W+x+dir*k)*4;if(d[q+3]>200){s[0]+=d[q];s[1]+=d[q+1];s[2]+=d[q+2];n++}}return n?s.map(v=>v/n):null};
-      for(let y=0;y<H;y++){let x=0;while(x<W){if(m[y*W+x]<.02){x++;continue}let e=x;while(e<W&&m[y*W+e]>=.02)e++;
-        const L=avg(x,y,-1),R=avg(e-1,y,1),A=L||R,B=R||L;
-        if(A)for(let t=x;t<e;t++){const o=(y*W+t)*4,f=(t-x+.5)/(e-x),w=Math.min(1,m[y*W+t]);for(let k=0;k<3;k++)d[o+k]+=(A[k]+(B[k]-A[k])*f-d[o+k])*w;d[o+3]=Math.max(d[o+3],255*w)}
-        x=e}}
-      g2.putImageData(im,0,0);
-    }
-    const res={front:c,back:null,over};
-    // a hood worn up: drawn over her hair, the face opening cut out of it (see dollOps)
-    if(fit.hood){res.hood=splitLayer(doll,view,c,fit.hood.region);if(fit.hood.face?.length)eraseShapes(doll,view,res.hood,fit.hood.face)}
-    if(fit.behind)res.back=splitLayer(doll,view,c,fit.behind);
-    if(fit.overRegion){const o=splitLayer(doll,view,c,fit.overRegion);if(over)o.getContext('2d').drawImage(over,0,0);res.over=o}
-    return res;
-  });
-}
 /* Shoes: {back, front}. `back` is the whole shoe, drawn behind the body: its sole, insole and lining sit
    under the foot. `front` holds only the parts that are in front of the foot and leg: below the collar
    line (fraction of the shoe height; above it the heel counter is behind the ankle), or inside the
@@ -822,86 +770,6 @@ function applyColor(d,m,rgb,strength,mode,opts={}){
     d[i]=r+(Math.min(255,nr)-r)*w;d[i+1]=g+(Math.min(255,ng)-g)*w;d[i+2]=b+(Math.min(255,nb)-b)*w;
   }
 }
-/* Bodysuit cover-up: inside an outfit's `skin` regions, lilac bodysuit pixels (and a 2px fringe)
-   are inpainted with the skin on either side of each run (dir 'h': left/right neighbours, 'v': the
-   pixels below/above), so straps or a shorts hem that would peek out read as bare skin. Only these
-   regions are touched and the outfit is always drawn over the result. */
-function coverBodysuit(d,w,h,shapes,info){
-  const lilac=i=>{const r=d[i],g=d[i+1],b=d[i+2];if(d[i+3]<40)return 0;return Math.min(1,Math.max(0,(b/(r||1)-.6)/.24))*(g<b+6?1:0)};
-  for(const shape of shapes){
-    const m=shapeMask(w,h,[shape],0),W=new Float32Array(w*h);
-    for(let p=0;p<m.length;p++)if(m[p]>0)W[p]=lilac(p*4);
-    // dilate by 2px so the soft strap edges are replaced too
-    const D=new Float32Array(w*h);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=0;for(let dy=-2;dy<=2;dy++){const yy=y+dy;if(yy<0||yy>=h)continue;for(let dx=-2;dx<=2;dx++){const xx=x+dx;if(xx<0||xx>=w)continue;const q=W[yy*w+xx];if(q>v)v=q}}if(v>.04&&m[y*w+x]>0)D[y*w+x]=Math.min(1,v*1.4)}
-    const vert=shape.dir==='v',outer=vert?w:h,inner=vert?h:w,idx=(o,i)=>vert?i*w+o:o*w+i;
-    const ok=p=>p>=0&&d[p*4+3]>200&&W[p]===0&&lilac(p*4)<.05;
-    const fallback=(p)=>{const i=p*4,l=luma(d[i],d[i+1],d[i+2]),k=1+(l-info.suitLuma)/info.suitLuma*1.9;return info.skin.map(c=>c*k)};
-    for(let o=0;o<outer;o++){
-      for(let i=0;i<inner;i++){
-        if(!D[idx(o,i)])continue;
-        let j=i;while(j<inner&&D[idx(o,j)])j++;
-        const a=i-2>=0?idx(o,i-2):-1,b=j+1<inner?idx(o,j+1):-1;
-        const ca=ok(a)?[d[a*4],d[a*4+1],d[a*4+2]]:null,cb=ok(b)?[d[b*4],d[b*4+1],d[b*4+2]]:null;
-        for(let t=i;t<j;t++){
-          const p=idx(o,t),q=p*4,f=(t-i+1)/(j-i+1);
-          const c=ca&&cb?ca.map((v,k)=>v+(cb[k]-v)*f):ca||cb||fallback(p);
-          const wgt=D[p];d[q]+=(c[0]-d[q])*wgt;d[q+1]+=(c[1]-d[q+1])*wgt;d[q+2]+=(c[2]-d[q+2])*wgt;
-        }
-        i=j;
-      }
-    }
-  }
-}
-/* The bodysuit's lilac below doll y `y0` recoloured `color` (shading kept), so under a short cover-up it
-   reads as the swim shorts the outfit comes with rather than as bare skin. */
-function tintSuit(d,w,h,{color,y0=0},info){
-  const [cr,cg,cb]=hexRgb(color),ref=info.suitLuma;
-  for(let y=Math.max(0,y0|0);y<h;y++)for(let x=0;x<w;x++){
-    const i=(y*w+x)*4;if(d[i+3]<40)continue;
-    const r=d[i],g=d[i+1],b=d[i+2],wt=Math.min(1,Math.max(0,(b/(r||1)-.6)/.24))*(g<b+6?1:0);if(!wt)continue;
-    const k=luma(r,g,b)/ref;
-    d[i]=r+(Math.min(255,cr*k)-r)*wt;d[i+1]=g+(Math.min(255,cg*k)-g)*wt;d[i+2]=b+(Math.min(255,cb*k)-b)*wt;
-  }
-}
-/* Bare thighs under short outfits (swimsuits, tutus, ponchos): the base doll's bodysuit ends in a hemmed
-   short leg, which a skin repaint leaves as a flat band with a seam. Here rows y0..y1 (doll-local, from
-   under the outfit to just below that hem) are redrawn from the thigh below the hem, mirrored about y1
-   (so the shading continues smoothly) and stretched across each leg's width at that row: left and right
-   of the centre line c (front, back), or the widest run (side views, where the near arm is kept). */
-function bareThighs(d,w,h,{y0,y1,band=36},c,arm){
-  const A=(x,y)=>d[(y*w+x)*4+3];
-  let keep=null;
-  if(arm){const m=makeCanvas(w,h),g=ctx2d(m);pathPoly(g,arm);g.fill();keep=g.getImageData(0,0,w,h).data}
-  const runs=y=>{const r=[];let s=-1;for(let x=0;x<=w;x++){const on=x<w&&A(x,y)>100;if(on&&s<0)s=x;else if(!on&&s>=0){r.push([s,x]);s=-1}}return r};
-  const legs=y=>{const r=runs(y);if(!r.length)return [];
-    if(c==null){const b=r.reduce((p,q)=>q[1]-q[0]>p[1]-p[0]?q:p);return [b]}
-    // (c rounded: a fractional centre made the right leg's pixel loop run on fractional indexes, so that
-    // thigh was never redrawn and kept the bodysuit's flat repaint)
-    c=Math.round(c);
-    const L=r.filter(q=>q[0]<c),R=r.filter(q=>q[1]>c);if(!L.length||!R.length)return [];
-    // the faint slit between the bodysuit's legs (alpha under the run threshold) belongs to the legs:
-    // left of the centre line to the left thigh, right of it to the right one
-    const l=L[L.length-1],rr=R[0],near=8;return [[l[0],l[1]<c&&c-l[1]<near?c:Math.min(l[1],c)],[rr[0]>c&&rr[0]-c<near?c:Math.max(rr[0],c),rr[1]]]};
-  const src=new Uint8ClampedArray(d);
-  for(let y=Math.max(0,y0|0);y<Math.min(h,y1|0);y++){
-    const ys=Math.min(h-1,Math.round(y1+(y1-y)*band/(y1-y0)));
-    const dl=legs(y),sl=legs(ys);if(dl.length!==sl.length)continue;
-    dl.forEach(([a,b],i)=>{const [sa,sb]=sl[i];
-      for(let x=a;x<b;x++){const o=(y*w+x)*4;if(keep&&keep[o+3]>0)continue;
-        const xs=Math.min(w-1,Math.max(0,Math.round(sa+(x+.5-a)*(sb-sa)/(b-a)-.5))),q=(ys*w+xs)*4;
-        if(!src[q+3])continue;d[o]=src[q];d[o+1]=src[q+1];d[o+2]=src[q+2];d[o+3]=Math.max(d[o+3],src[q+3])}});
-    // the bodysuit's dark crotch seam (opaque, near the centre line, where the thighs meet) has no thigh
-    // below it to copy: it is filled across from the skin either side
-    if(c!=null&&dl.length===2){const cc=Math.round(c),B=9,o0=(y*w+cc)*4;
-      if(src[o0+3]>200){ // thighs still touching on this row: a smooth band across the seam
-        const avg=x0=>{const s=[0,0,0];for(let x=x0-1;x<=x0+1;x++){const o=(y*w+x)*4;for(let k=0;k<3;k++)s[k]+=d[o+k]/3}return s};
-        const a=avg(cc-B-1),b=avg(cc+B+1);
-        for(let x=cc-B;x<=cc+B;x++){const o=(y*w+x)*4,t=(x-cc+B+1)/(2*B+2),u=1-((x-cc)/(B+1))**2;
-          for(let k=0;k<3;k++)d[o+k]+=(a[k]+(b[k]-a[k])*t-d[o+k])*u;d[o+3]=255}}
-      else for(let x=cc-B;x<=cc+B;x++){const o=(y*w+x)*4;if(src[o+3]<200||luma(d[o],d[o+1],d[o+2])<100)d[o+3]=0}} // the gap between the thighs: clean (no seam remnants)
-  }
-}
 function bodyKey(shot,view){return [shot.doll,view,shot.outfit,shot.lips,shot.blush,shot.shadow,shot.nails,shot.shoes].join('|')}
 /* Eyeshadow, blush and lipstick on pixels d (w x h) whose coordinates match `face` (the doll view's
    landmarks, see shiftFace). puppet.js runs it again on drawn expression heads: opts.lipsMask (Float32
@@ -940,10 +808,6 @@ function bodyLayer(shot,view){
     const dv=dollView(doll,view),base=await spriteCanvas(dv.art);
     const w=base.width,h=base.height,c=makeCanvas(w,h),g=ctx2d(c);g.drawImage(base,0,0);
     const im=g.getImageData(0,0,w,h),d=im.data;
-    const outfitFit=catalogItem(shot.outfit)?.fit?.[doll]?.[view];
-    if(outfitFit?.suit)tintSuit(d,w,h,outfitFit.suit,info);
-    if(outfitFit?.skin?.length)coverBodysuit(d,w,h,outfitFit.skin,info);
-    if(outfitFit?.thighs)bareThighs(d,w,h,outfitFit.thighs,view==='front'||view==='back'?outfitFit.thighs.c:null,dv.arm);
     applyFaceMakeup(d,w,h,shot,dv.face||{});
     const opt=(list,id)=>CATALOG.makeup[list].find(o=>o.id===id);
     const nails=opt('nails',shot.nails);
@@ -1110,20 +974,6 @@ function hatSqueeze(layers,hat,body,[ox,oy],{R=54,inset=3}={}){
     g.putImageData(im,0,0);
   }
 }
-/* Something she holds: the sprite, then her fingers (fit.grip) redrawn over its handle from the body
-   picture (front, back) or the near arm (side views, so the thigh behind the hand is not). */
-function heldLayer(shot,view,id,bodyPic,arm){
-  const doll=shot.doll,item=catalogItem(id),fit=item?.fit?.[doll]?.[view];
-  if(!fit)return Promise.resolve(null);
-  return memo(dollCaches.layer,['held',bodyKey(shot,view),id].join('|'),async()=>{
-    const src=await itemSprite(item,view,'main');
-    const [c,g]=dollLayer(doll,view);
-    drawFitted(g,src,fit);
-    if(fit.grip){g.save();g.beginPath();shapePathInto(g,{poly:fit.grip});g.clip();
-      if(arm){g.setTransform(1,0,0,1,0,0);g.drawImage(arm,0,0)}else g.drawImage(bodyPic,0,0);g.restore()}
-    return c;
-  });
-}
 /* composeDoll(shot, view) resolves to a DOLL_CANVAS sized transparent canvas of the dressed doll seen
    from `view` (one of CATALOG.views; anything else means 'front'). `shot` is a look (see readLook in
    catalog.js) plus `doll`. The result is cached by look and view; treat it as read-only. An outfit is
@@ -1134,8 +984,10 @@ function heldLayer(shot,view,id,bodyPic,arm){
 function composeDoll(raw,view='front',scale=1){
   if(!CATALOG.views.includes(view))view='front';
   const shot=normalShot(raw);
-  return memo(dollCaches.doll,lookKey(shot,view)+(scale!==1?'|x'+scale:''),async()=>{ // worn.js: scale 2 = a sharper canvas, same doll coordinates
-    const {ops}=await dollOps(shot,view);
+  const key=lookKey(shot,view)+(scale!==1?'|x'+scale:'');
+  return memo(dollCaches.doll,key,async()=>{ // worn.js: scale 2 = a sharper canvas, same doll coordinates
+    const {ops,fallback}=await dollOps(shot,view);
+    if(fallback)setTimeout(()=>dollCaches.doll.set(key,undefined),0); // a stand-in (worn.js): not kept
     const c=makeCanvas(DOLL_CANVAS.width*scale,DOLL_CANVAS.height*scale),g=c.getContext('2d');
     g.imageSmoothingQuality='high';if(scale!==1)g.setTransform(scale,0,0,scale,0,0);
     for(const op of ops)op.draw(g);
@@ -1150,85 +1002,7 @@ function normalShot(raw){const doll=raw.doll==='little'?'little':'adult';return 
    toy in her hand), necklace, earrings, studs, glassesUnder (side views: the whole glasses, under the
    hair), shade (hair contact shadow, drawn source-atop), hairFront, clip, charm, glasses (the frame),
    hat. */
-async function dollOps(shot,view){
-  if(typeof Worn!=='undefined'){const w=await Worn.ops(shot,view);if(w)return w} // worn.js: dressed-doll art (pilot, ?worn=1)
-  const doll=shot.doll,dv=dollView(doll,view),[ox,oy]=dv.origin;
-  const hairFit=catalogItem(shot.hair).fit[doll][view];
-  const earItem=catalogItem(shot.earrings),clipItem=catalogItem(shot.clip);
-  let [body,outfit,shoes,hair,necklace,earrings,clipLayer]=await Promise.all([
-    bodyLayer(shot,view),outfitLayer(doll,view,shot.outfit,shot.outfitTint),
-    shot.shoes==='none'?null:shoeLayers(doll,view,shot.shoes,shot.shoesTint),
-    hairLayers(doll,view,shot.hair,shot.hairColor),
-    shot.necklace==='none'?null:spriteItemLayer(doll,view,shot.necklace),
-    !earItem||earItem.stud||(hairFit.earsUnder&&view==='front')?null:spriteItemLayer(doll,view,shot.earrings,shot.earringsTint), // ears covered (front): no earrings at all
-    !clipItem||clipItem.proc||hairFit.clip?.hide?null:clipSprite(shot,view)
-  ]);
-  const arm=sideView(view)?await armLayer(shot,view,body):null;
-  const bodyPic=shoes?fitFeet(body,shoes,catalogItem(shot.shoes).fit[doll][view],dv,doll):body;
-  const ops=[],put=(kind,layer)=>ops.push({kind,layer,draw:g=>g.drawImage(layer,0,0)});
-  // accessories (none on every look saved before them, so those draw exactly as before)
-  const acc=f=>shot[f]&&shot[f]!=='none'?catalogItem(shot[f]):null;
-  const hatItem=acc('hat'),hatFit=hatItem?.fit?.[doll]?.[view],glassItem=acc('glasses'),bagItem=acc('bag')||acc('toy');
-  const [hat,glasses,lens,held]=await Promise.all([
-    hatFit?accLayer(doll,view,hatItem.id):null,
-    glassItem?accLayer(doll,view,glassItem.id):null,
-    glassItem?.fit?.[doll]?.[view]?.lens?accLayer(doll,view,glassItem.id,'lens'):null,
-    bagItem?(bagItem.kind==='pack'?accLayer(doll,view,bagItem.id):heldLayer(shot,view,bagItem.id,bodyPic,arm)):null]);
-  if(hatFit?.cut)hair=await hatHair(doll,view,hair,shot,hatFit.cut,hat,body,hatFit.hairTune?.[shot.hair]);
-  const clipAt={...hairFit.clip,...(hatFit&&hatFit.clip===false?{hide:true}:{})},clipBehind=!!clipAt.behind;
-  const proc=clipItem?.proc&&!clipAt.hide?clipItem.proc:0;
-  const drawProc=g=>{g.save();g.translate(ox,oy);drawCharmView(g,proc,clipAt,dv,view);g.restore()};
-  const stud=earItem?.stud&&dv.face?.lobes&&!(hairFit.earsUnder&&view==='front')?earItem.stud:null;
-  const drawStuds=g=>{g.save();g.translate(ox,oy);for(const [x,y] of dv.face.lobes)drawStud(g,view==='back'?'clutch':stud,x,y+dv.face.unit*(view==='back'?.02:.06),dv.face.unit*(view==='back'?.09:.15));g.restore()};
-  // back view: earrings sit under the hair, so only show where the style leaves the ears free
-  const earsUnder=!!hairFit.earsUnder||view==='back';
-  // a hood worn up hides her hair (but what shows in its face opening), her ears and hair clips
-  const hood=outfit.hood,hoodFit=hood&&catalogItem(shot.outfit).fit[doll][view].hood;
-  if(hood){hair={...hair,back:null,shade:null,front:hoodFit.face.length?softClip(hair.front,ox,oy,hoodFit.face):null};earrings=null;clipLayer=null;clipAt.hide=true}
-  const clips=kind=>{if(clipLayer)put(kind,clipLayer);if(proc)ops.push({kind:'charm',behind:kind==='clipBehind',draw:drawProc})};
-  if(clipBehind&&!clipAt.hide)clips('clipBehind');
-  if(hair.back)put('hairBack',hair.back);
-  if(outfit.back)put('outfitBack',outfit.back);
-  if(shoes)put('shoesBack',shoes.back);
-  // long sleeves (front, back): her arm from the armpit to the wrist is inside the sleeve, so none of it
-  // may show beside a sleeve drawn a little off the arm (fit.hideArms, doll-local; the hand stays)
-  const hideArms=catalogItem(shot.outfit).fit[doll][view].hideArms;
-  let bodyShown=bodyPic;
-  if(hideArms){bodyShown=makeCanvas(bodyPic.width,bodyPic.height);const bg=bodyShown.getContext('2d');bg.drawImage(bodyPic,0,0);
-    bg.globalCompositeOperation='destination-out';bg.fillStyle='#000';for(const sh of hideArms){bg.beginPath();shapePathInto(bg,sh);bg.fill()}}
-  ops.push({kind:'body',draw:g=>g.drawImage(bodyShown,ox,oy)});
-  ops.push({kind:'gem',draw:g=>{g.save();g.translate(ox,oy);drawGem(g,shot,view);g.restore()}});
-  const outfitFit=catalogItem(shot.outfit).fit[doll][view];
-  if(shoes&&!outfitFit.shoesOver)put('shoesFront',shoes.front);
-  put('outfit',outfit.front);
-  if(shoes&&outfitFit.shoesOver)put('shoesFront',shoes.front);
-  // long sleeves (front, back): her hands drawn again over the cuffs, so they come out of the sleeves
-  if(outfitFit.hands){const [hc,hg]=dollLayer(doll,view);hg.drawImage(bodyPic,0,0);put('hands',softClip(hc,ox,oy,outfitFit.hands))}
-  // a backpack: its straps over the outfit, under the near arm in side views
-  if(held&&bagItem.kind==='pack')put('pack',held);
-  if(arm&&outfitFit.arm!=='hidden'){
-    if(outfitFit.armClip?.some(s=>s.feather))put('arm',softClip(arm,ox,oy,outfitFit.armClip));
-    else if(outfitFit.armClip)ops.push({kind:'arm',draw:g=>{g.save();g.translate(ox,oy);g.beginPath();outfitFit.armClip.forEach(s=>shapePathInto(g,s));g.setTransform(1,0,0,1,0,0);g.clip();g.drawImage(arm,0,0);g.restore()}});
-    else put('arm',arm);
-  }
-  if(outfit.over)put('over',outfit.over);
-  // a bag or toy in her hand, her fingers over its handle
-  if(held&&bagItem.kind!=='pack')put('held',held);
-  if(necklace)put('necklace',necklace);
-  const ears=()=>{if(earrings)put('earrings',earrings);if(stud)ops.push({kind:'studs',draw:drawStuds})};
-  if(earsUnder&&!hood)ears();
-  // glasses: in side views the arms run under the hair to the ear and only the frame front is drawn
-  // again over it; from the front the whole frame sits on the face, over the hair beside it
-  if(glasses&&lens)put('glassesUnder',glasses);
-  if(hair.shade)ops.push({kind:'shade',draw:g=>{g.save();g.globalCompositeOperation='source-atop';g.drawImage(hair.shade,0,0);g.restore()}});
-  if(hair.front)put('hairFront',hair.front);
-  if(!earsUnder&&!hood)ears();
-  if(hood)put('hood',hood);
-  if(!clipBehind&&!clipAt.hide)clips('clip');
-  if(glasses)put('glasses',lens||glasses);
-  if(hat)put('hat',hat);
-  return {ops,doll,view,origin:[ox,oy],shoes};
-}
+async function dollOps(shot,view){return Worn.ops(shot,view)} // worn.js: every outfit is dressed-doll art
 /* The same dressed doll as separate aligned layers (puppet.js): resolves to {doll, view, origin, layers}
    with layers = [{kind, canvas}] in drawing order, every canvas DOLL_CANVAS sized and in the same
    coordinates, so drawing them in order with source-over gives composeDoll's picture (the hair
