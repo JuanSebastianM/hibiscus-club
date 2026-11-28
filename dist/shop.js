@@ -32,7 +32,7 @@ const Shop=(()=>{
   const ITEM_FIELDS=['outfit','shoes','hair','earrings','necklace','clip','hat','glasses','bag','toy'];
   const MAKEUP_FIELDS=['lips','blush','shadow','gem','nails'];
   /* Fields that are bought and tried on together (an item and its colourway). */
-  const GROUPS=[['outfit','outfitTint'],['shoes','shoesTint'],['earrings','earringsTint'],['hair'],['hairColor'],['necklace'],['clip'],['lips'],['blush'],['shadow'],['gem'],['nails'],
+  const GROUPS=[['outfit','outfitTint','hood'],['shoes','shoesTint'],['earrings','earringsTint'],['hair'],['hairColor'],['necklace'],['clip'],['lips'],['blush'],['shadow'],['gem'],['nails'],
     ['hat'],['glasses'],['bag'],['toy']];
   const STYLE_FIELDS=GROUPS.flat();
 
@@ -130,7 +130,8 @@ const Shop=(()=>{
       const look={...current};
       const outfits=ownedCombos('outfit',doll);
       const o=outfits[Math.floor(rnd()*outfits.length)];
-      look.outfit=o.item;look.outfitTint=o.tint;
+      look.outfit=o.item;look.outfitTint=o.tint;delete look.hood;
+      const hd=hoodDefault(doll,o.item);if(hd&&rnd()<.25)look.hood=hd==='up'?'down':'up'; // the hood the other way now and then
       let theme=family('outfitTint',o.tint,look);
       if(theme==='neutral')theme=themes[Math.floor(rnd()*themes.length)];
       const chaotic=rnd()<.15;

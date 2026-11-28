@@ -20,6 +20,13 @@ const FAVORITE_ID=/^[\w-]{1,40}$/;
 function readFavorites(raw,doll){
   return (Array.isArray(raw)?raw:[]).filter(f=>f&&typeof f==='object'&&typeof f.id==='string'&&FAVORITE_ID.test(f.id)).slice(0,6).map(f=>({...readLook(f,doll),id:f.id}));
 }
+/* {doll: {outfit: 'up'|'down'}} for hooded outfits only; anything else is dropped. */
+function readHoods(raw){
+  const out={};
+  for(const doll of ['adult','little']){const r=raw&&typeof raw==='object'?raw[doll]:null;if(!r||typeof r!=='object')continue;
+    for(const [id,v] of Object.entries(r))if(hoodDefault(doll,id)&&(v==='up'||v==='down'))(out[doll]||(out[doll]={}))[id]=v}
+  return out;
+}
 function loadGame(){
   let raw={};
   try{raw=JSON.parse(localStorage.getItem(saveKey))||{}}catch{}
@@ -41,6 +48,7 @@ function loadGame(){
     spent:0,
     owned:Shop.readOwned(raw.owned),
     favorites:{adult:readFavorites(raw.favorites?.adult,'adult'),little:readFavorites(raw.favorites?.little,'little')},
+    hoods:readHoods(raw.hoods), // the hood switch's choice per hooded outfit (makeover.js)
     lang:I18N.SUPPORTED.includes(raw.lang)?raw.lang:null, // only set once the player picks a language
     /* Island adventure: the first-visit tour ('done' or 'skipped' once over) and the latest day the
        daily errands were played (so turning the clock back never refills them). */

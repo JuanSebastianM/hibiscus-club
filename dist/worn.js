@@ -7,58 +7,31 @@
    her old one to well under a doll pixel, so hair, faces, shoes, jewelry and accessories stay where they
    were fitted). Everything else she wears is drawn over it as on the old path.
 
-   The outfits and views in ON are worn this way by default; ?worn=0 in the address draws everything on
-   the old path (exactly as before), ?worn=1 uses every worn picture there is (review; Worn.setEnabled
-   in the labs). Everything else uses the old path, and a picture that fails to load falls back to the old
-   path for that outfit and view, so she is never drawn without an outfit and the bald base never shows.
+   Every outfit of both dolls is drawn this way (the flat outfit sprites and their fits are gone). A
+   picture that fails to load is asked for again, then she is drawn in a stand-in picture (see `ops`), so
+   she is never drawn without an outfit and the bald base never shows.
 
    Hooks (marked "worn.js" in portrait.js and puppet.js):
-   - dollOps(shot, view) asks Worn.ops(shot, view) first; it resolves to the same {ops, ...} as dollOps or
-     null (old path).
+   - dollOps(shot, view) is Worn.ops(shot, view): {ops, doll, view, origin, shoes, worn, fallback?}.
    - composeDoll(raw, view, scale): scale 2 composes on a 1200 x 2120 canvas (the same doll coordinates,
      the worn picture at its full resolution; the 1x layers are upscaled).
    - paintPortrait / paintPortraitParts draw at Worn.portraitScale(shot) (2 for a worn look), so the studio
      stage, booth and player card show the sharp picture at the same size on screen.
    - composeDollLayers: an op may carry `layers` (the puppet's split: body, outfit, near arm). */
 const Worn=(()=>{
-  /* Which worn art is used: ON lists, per doll and outfit, the views judged clearly better than the flat
-     outfit (they are used by default); ?worn=1 uses every worn picture there is (review), ?worn=0 none. */
-  const ALL4=['front','left','right','back'];
-  const ON={adult:{'tennis-dress':ALL4,'denim-jacket-skirt':ALL4,'crochet-cover-up':ALL4,'hibiscus-flares':ALL4,
-    // block C2 (redrawn bodies, fitted to the base at import)
-    'aqua-velour-tracksuit':ALL4,'baby-tee-cargo':ALL4,'black-flares-set':ALL4,'butterfly-satin-skirt':ALL4,'green-hibiscus-sundress':ALL4,
-    'lilac-satin-bow-dress':ALL4,'pink-velour-cargo':ALL4,'sarong-swimsuit':ALL4,'sequin-halter-dress':ALL4,'tankini-board-shorts':ALL4,
-    // block C3
-    'puffer-vest-slip-dress':ALL4,'plaid-knit-vest-set':ALL4,'hoodie-dress-leg-warmers':ALL4,'denim-overall-dress':ALL4},
-    // Little Me: her whole wardrobe (block C for Little Me, at 2x)
-    little:{'ballet-wrap-set':ALL4,'beach-poncho':ALL4,'bear-onesie':ALL4,'denim-overalls':ALL4,'dino-romper':ALL4,'lilac-cord-pinafore':ALL4,'mint-cardigan-dress':ALL4,'pink-gingham-bow-dress':ALL4,'rainbow-tutu-tee':ALL4,'raincoat-set':ALL4,'rash-guard-set':ALL4,'ruffle-swimsuit':ALL4,'star-pajamas':ALL4,'tulle-party-dress':ALL4,'yellow-dot-dress':ALL4}};
-  const q=typeof location!=='undefined'?location.search:'';
-  let mode=/[?&]worn=1\b/.test(q)?'all':/[?&]worn=0\b/.test(q)?'off':'default';
-  let on=mode!=='off';
-  const allowed=(doll,outfit,view)=>mode==='all'||(mode==='default'&&!!ON[doll]?.[outfit]?.includes(view));
   const config={sharpPuppet:true}; // the puppet's garment textures at full resolution
   const failed=new Set();
   const data=()=>typeof WORN_DATA!=='undefined'?WORN_DATA:null;
   const cache=lruCache(8); // full-resolution bodies (about 5.5 MB each): the worn picture and its feet in shoes
   function entry(doll,outfit,view){const D=data();return D?.[doll]?.[outfit]?.[view]||null}
-  /* The worn art for this look and view, or null (old path). */
+  /* The worn art for this look and view, or null (no picture, or it failed to load this session). */
   function use(shot,view){
-    if(!on||!allowed(shot.doll,shot.outfit,view))return null;
     const e=entry(shot.doll,shot.outfit,view);
     return e&&!failed.has(e.src)?e:null;
   }
-  /* Portrait canvas scale for a look: 2 when its outfit uses worn art (in any view), else 1. */
-  function portraitScale(shot){if(!on)return 1;let s=1;for(const v of CATALOG_VIEWS)if(allowed(shot.doll,shot.outfit,v)){const e=entry(shot.doll,shot.outfit,v);if(e)s=Math.max(s,e.k||data().scale)}return s}
+  /* Portrait canvas scale for a look: the scale of its outfit's worn art (2). */
+  function portraitScale(shot){let s=1;for(const v of CATALOG_VIEWS){const e=entry(shot.doll,shot.outfit,v);if(e)s=Math.max(s,e.k||data().scale)}return s}
   const CATALOG_VIEWS=['front','left','right','back'];
-  /* With the flag on, the outfit cards show the garment as it is now drawn (the worn front view's
-     garment), not the old flat sprite, so the card matches what she puts on. */
-  const oldThumbs=new Map();
-  function cards(){
-    if(typeof CATALOG==='undefined'||!data()?.thumbs)return;
-    for(const [doll,list] of Object.entries(data().thumbs))for(const [id,src] of Object.entries(list)){const it=CATALOG.items[id];if(!it||!it.dolls?.includes(doll))continue;
-      if(!oldThumbs.has(id))oldThumbs.set(id,it.thumb);it.thumb=on&&allowed(doll,id,"front")?src:oldThumbs.get(id)}
-  }
-  cards();
 
   /* ---------- the body picture ---------- */
   const scaleFace=(f,k,dx,dy)=>{
@@ -67,6 +40,29 @@ const Worn=(()=>{
       eyes:f.eyes&&f.eyes.map(P),cheeks:f.cheeks&&f.cheeks.map(([x,y,rx,ry])=>[(x+dx)*k,(y+dy)*k,rx*k,ry*k]),
       lips:f.lips&&P(f.lips),mouth:f.mouth&&P(f.mouth),lipBlur:(f.lipBlur??1.2)*k,lidBlur:(f.lidBlur||0)*k};
   };
+  /* Never tint her skin: a mask can take in skin from its rim (an off-shoulder neckline, where the base had
+     bodysuit), and a red or pink colourway's hue range reaches skin tones. Only her own skin colour (its hue
+     measured on this picture outside the garment), and only a patch of it that reaches the garment's edge
+     (4 doll px), so a yellow, peach or tan garment keeps its colourway everywhere. td: tinted pixels (alpha = garment), od: the
+     worn picture. Exposed for the tests. */
+  function keepSkin(td,od,W,H,k){
+    const hs=[];for(let i=0;i<td.length;i+=4*7){if(td[i+3]||od[i+3]<250)continue;const [h,s,l]=rgbToHsl(od[i],od[i+1],od[i+2]);if(s>.2&&l>.3&&l<.85&&(h<60||h>340))hs.push(h>180?h-360:h)}
+    if(hs.length<50)return;hs.sort((a,b)=>a-b);
+    const hm=hs[hs.length>>1],hw=Math.max(4,Math.min(8,(hs[Math.floor(hs.length*.9)]-hs[Math.floor(hs.length*.1)])));
+    const isSkin=i=>{const [h,s,l]=rgbToHsl(od[i*4],od[i*4+1],od[i*4+2]);return s>.25&&s<.92&&l>.3&&l<.8&&hueDist(h,hm)<=hw};
+    // seeds: skin-coloured garment pixels within r px of a pixel outside the garment (Chebyshev, rows then
+    // columns by prefix counts); from them the skin-coloured patch they belong to (a bare shoulder) goes whole
+    const r=Math.max(1,Math.round(4*k)),out=new Uint8Array(W*H),row=new Uint8Array(W*H),pre=new Int32Array(Math.max(W,H)+1);
+    for(let i=0;i<W*H;i++)out[i]=td[i*4+3]<128?1:0;
+    for(let y=0;y<H;y++){pre[0]=0;for(let x=0;x<W;x++)pre[x+1]=pre[x]+out[y*W+x];
+      for(let x=0;x<W;x++)row[y*W+x]=pre[Math.min(W,x+r+1)]-pre[Math.max(0,x-r)]>0?1:0}
+    const seen=new Uint8Array(W*H),q=[];
+    for(let x=0;x<W;x++){pre[0]=0;for(let y=0;y<H;y++)pre[y+1]=pre[y]+row[y*W+x];
+      for(let y=0;y<H;y++){const i=y*W+x;if(out[i]||pre[Math.min(H,y+r+1)]-pre[Math.max(0,y-r)]===0)continue;
+        if(isSkin(i)){seen[i]=1;q.push(i)}}}
+    while(q.length){const i=q.pop();td[i*4+3]=0;const x=i%W;
+      for(const j of [i-W,i+W,x>0?i-1:-1,x<W-1?i+1:-1])if(j>=0&&j<W*H&&!seen[j]&&!out[j]){seen[j]=1;if(isSkin(j))q.push(j)}}
+  }
   /* The worn picture with the colourway (garment pixels only, the mask), her makeup and nail polish, at
      full resolution; cached per look like the old body layer. */
   function wornBody(shot,view,e){
@@ -78,10 +74,8 @@ const Worn=(()=>{
       if(tinted){ // the colourway on the garment only (skin, lips and eyes stay)
         const t=tintCanvas(c,tint),tg=ctx2d(t);
         tg.globalCompositeOperation='destination-in';tg.imageSmoothingQuality='high';tg.drawImage(mask,0,0,t.width,t.height);
-        // never the skin: a mask can take in skin where the base had bodysuit (an off-shoulder neckline), and
-        // a red or pink colourway's hue range reaches skin tones
         const ti=tg.getImageData(0,0,t.width,t.height),td=ti.data,od=g.getImageData(0,0,c.width,c.height).data;
-        for(let i=0;i<td.length;i+=4){if(!td[i+3])continue;const r=od[i],gg=od[i+1],b=od[i+2];if(r>gg&&gg>b&&r>90&&(gg-b)>(r-gg)*.35&&(r-b)>40)td[i+3]=0}
+        keepSkin(td,od,t.width,t.height,k);
         tg.putImageData(ti,0,0);
         g.drawImage(t,0,0);
       }
@@ -580,16 +574,38 @@ const Worn=(()=>{
 
   /* ---------- the dressed doll as draw operations (as dollOps in portrait.js) ---------- */
   /* Hoods worn up (Little Me's poncho, raincoat and onesie: the delivered hood-up layer, `e.hood`). The beach
-     poncho wears it up by default, as on the old path; the others down. A look's `hood` ('up' | 'down') would
-     override that (no studio control yet). A hat wins: with a hat on, the hood is down. */
+     poncho wears it up by default, as on the old path; the others down (`hoodDefault`, catalog.js). A look's
+     `hood` ('up' | 'down', the studio's hood switch) overrides that. A hat wins: with a hat on, the hood is down.
+     The hood layer takes the outfit's colourway like the garment. */
   const HOOD_UP={little:new Set(['beach-poncho'])};
+  /* the face opening of a hood worn up (doll-local, soft-edged): her hair shows only inside it */
+  const HOOD_FACE={little:{front:[{ellipse:[203,128,70,86],feather:3}],left:[{ellipse:[28,132,60,84],feather:3}],
+    right:[{ellipse:[179,132,60,84],feather:3}],back:[]}};
+  function hoodLayer(shot,e){
+    const tint=(catalogItem(shot.outfit).tints||[]).find(t=>t.id===shot.outfitTint);
+    if(!tint||tint.id==='original')return asset(e.hood.src);
+    return memo(cache,['hoodtint',e.hood.src,tint.id].join('|'),async()=>{const img=await asset(e.hood.src);
+      const c=makeCanvas(img.naturalWidth,img.naturalHeight);ctx2d(c).drawImage(img,0,0);return tintCanvas(c,tint)});
+  }
   /* Where the hood lies down on her back in the worn picture (doll-local; the right view mirrors the left about
      MIRROR 207): with the hood up it goes, and the garment below carries on up to the neckline (the hood-up
      layer covers that), so there is one hood, not two. */
   const HOOD_DOWN_AREA={little:{'beach-poncho':{back:[[108,196],[312,196],[302,262],[262,324],[205,366],[148,324],[116,262]],
-    left:[[158,196],[244,196],[244,384],[198,384],[174,330],[163,270]]}}};
-  function hoodless(shot,view,e,pic){
+    left:[[158,196],[244,196],[244,384],[198,384],[174,330],[163,270]]},
+    'raincoat-set':{back:[[108,204],[292,204],[292,232],[290,252],[274,290],[248,312],[200,330],[152,312],[126,290],[110,252],[108,232]],
+      left:[[150,198],[184,194],[214,212],[222,240],[222,320],[172,320],[160,262],[152,228]]},
+    'bear-onesie':{back:[[90,206],[308,206],[308,252],[294,296],[264,338],[200,362],[136,338],[106,296],[90,252]],
+      left:[[150,203],[195,206],[236,236],[250,270],[250,372],[172,372],[160,300],[151,250]],
+      // in front only the bear ears of the hood behind her shoulders show: cut away where she is not
+      front:{erase:[[[66,203],[108,203],[108,236],[98,250],[74,250],[66,236]],[[290,203],[322,203],[328,236],[318,250],[294,250],[290,236]]]}}}};
+  function hoodless(shot,view,e,pic,base){
     const A=HOOD_DOWN_AREA[shot.doll]?.[shot.outfit],P=A&&(view==='right'?A.left?.map(([x,y])=>[207-x,y]):A[view]);if(!P)return pic;
+    if(P.erase)return memo(cache,['hoodless',bodyKey(shot,view),shot.outfitTint,pic.width].join('|'),async()=>{
+      // erase: only what lies outside the bald doll there (the ears of the hood behind her)
+      const k=e.k||data().scale,[ax,ay]=e.at,W=pic.width,H=pic.height,m=makeCanvas(W,H),mg=ctx2d(m);
+      for(const Q of P.erase){mg.beginPath();Q.forEach(([x,y],i)=>i?mg.lineTo((x-ax)*k,(y-ay)*k):mg.moveTo((x-ax)*k,(y-ay)*k));mg.closePath();mg.fill()}
+      mg.globalCompositeOperation='destination-out';mg.drawImage(base,-ax*k,-ay*k,base.width*k,base.height*k);
+      const c=makeCanvas(W,H),g=ctx2d(c);g.drawImage(pic,0,0);g.globalCompositeOperation='destination-out';g.drawImage(m,0,0);c.hoodless=true;return c});
     return memo(cache,['hoodless',bodyKey(shot,view),shot.outfitTint,pic.width].join('|'),async()=>{
       const k=e.k||data().scale,[ax,ay]=e.at,W=pic.width,H=pic.height,m=makeCanvas(W,H),mg=ctx2d(m);
       mg.beginPath();P.forEach(([x,y],i)=>i?mg.lineTo((x-ax)*k,(y-ay)*k):mg.moveTo((x-ax)*k,(y-ay)*k));mg.closePath();mg.fill();
@@ -600,16 +616,30 @@ const Worn=(()=>{
         if(yb>=0&&yb+1<H){bx0=W;bx1=-1;for(let x=0;x<W;x++)if(src[((yb+1)*W+x)*4+3]>200){if(x<bx0)bx0=x;if(x>bx1)bx1=x}
           // her back's line: from the top of the area by the neck straight down to the garment's back edge below it
           const tx=(P[0][0]-ax)*k,ty=(P[0][1]-ay)*k,back=view==='left'?bx1:bx0;lim=y=>tx+(back-tx)*Math.max(0,Math.min(1,(y-ty)/Math.max(1,yb-ty)))}}
-      for(let x=0;x<W;x++){let y1=-1;for(let y=H-1;y>=0;y--)if(md[(y*W+x)*4+3]>127){y1=y;break}if(y1<0)continue;
+      // side views: never past her own outline there (the bald doll grown 5 doll px)
+      let sil=null;if(lim&&base){const sc=makeCanvas(W,H),sg=ctx2d(sc),r=5*k;
+        for(const [dx,dy] of [[0,0],[r,0],[-r,0],[0,r],[0,-r],[r*.7,r*.7],[-r*.7,r*.7],[r*.7,-r*.7],[-r*.7,-r*.7]])sg.drawImage(base,-ax*k+dx,-ay*k+dy,base.width*k,base.height*k);
+        sil=sg.getImageData(0,0,W,H).data}
+      // what fills it: per column the fabric a little below the area (past its shadow): its broad colour,
+      // smoothed across the columns, with the fabric's own texture (mirrored up from there) at 60 %
+      // (feathered into the garment round it: no edge in the shape of the hood)
+      const fc=makeCanvas(W,H),fg=ctx2d(fc);fg.filter=`blur(${3*k}px)`;fg.drawImage(m,0,0);const fd=fg.getImageData(0,0,W,H).data;
+      const skip=10*k,B=Math.max(2,Math.round(16*k)),y1s=new Int32Array(W).fill(-1),mean=new Float32Array(W*3),cnt=new Float32Array(W);
+      for(let x=0;x<W;x++){let y1=-1;for(let y=H-1;y>=0;y--)if(md[(y*W+x)*4+3]>127){y1=y;break}y1s[x]=y1;if(y1<0)continue;
+        for(let y=y1+1+skip;y<Math.min(H,y1+1+skip+B);y++){const q=(y*W+x)*4;if(src[q+3]<200)continue;for(let ch=0;ch<3;ch++)mean[x*3+ch]+=src[q+ch];cnt[x]++}}
+      const sm=new Float32Array(W*3),R=Math.round(5*k);
+      for(let x=0;x<W;x++){let n=0,a=[0,0,0];for(let j=Math.max(0,x-R);j<=Math.min(W-1,x+R);j++){if(!cnt[j])continue;for(let ch=0;ch<3;ch++)a[ch]+=mean[j*3+ch];n+=cnt[j]}
+        if(n)for(let ch=0;ch<3;ch++)sm[x*3+ch]=a[ch]/n}
+      for(let x=0;x<W;x++){const y1=y1s[x];if(y1<0)continue;
         let y0=y1;while(y0>0&&md[((y0-1)*W+x)*4+3]>127)y0--;
-        const below=y1+1<H&&src[((y1+1)*W+x)*4+3]>200;
+        const below=y1+1<H&&src[((y1+1)*W+x)*4+3]>200&&cnt[x]>0,m0=cnt[x]?[mean[x*3]/cnt[x],mean[x*3+1]/cnt[x],mean[x*3+2]/cnt[x]]:null;
         for(let y=y0;y<=y1;y++){const o=(y*W+x)*4;
-          if(!below||x<bx0||x>bx1||src[o+3]<8||lim&&(view==='left'?x>lim(y):x<lim(y))){d[o+3]=0;continue}
-          const n=y1-y0+1,yy=Math.min(H-1,y1+1+((y1-y)%Math.max(1,Math.min(n,Math.round(40*k))))),q=(yy*W+x)*4; // the fabric below, mirrored up
-          if(src[q+3]<200){d[o+3]=0;continue}
-          for(let ch=0;ch<4;ch++)d[o+ch]=src[q+ch]}}
+          if(!below||x<bx0||x>bx1||src[o+3]<8||lim&&(view==='left'?x>lim(y):x<lim(y))||sil&&sil[o+3]<128){d[o+3]=0;continue}
+          const t=(y1-y)%(2*B),yy=Math.min(H-1,y1+1+skip+(t<B?t:2*B-1-t)),q=(yy*W+x)*4; // ping-pong down the band
+          const w=src[o+3]>=200?Math.min(1,Math.max(0,(fd[o+3]/255-.5)*2.2)):1;
+          for(let ch=0;ch<3;ch++){const tex=src[q+3]>=200?src[q+ch]-m0[ch]:0,v=sm[x*3+ch]+.6*tex;d[o+ch]=Math.max(0,Math.min(255,src[o+ch]*(1-w)+v*w))}d[o+3]=255}}
       g.putImageData(im,0,0);c.hoodless=true;return c})}
-  const hoodUp=(shot,e,hatOn)=>!!e.hood&&!hatOn&&(shot.hood==='up'||shot.hood!=='down'&&!!HOOD_UP[shot.doll]?.has(shot.outfit));
+  const hoodUp=(shot,e,hatOn)=>!!e.hood&&!hatOn&&(shot.hood==='up'||shot.hood!=='down'&&(typeof hoodDefault==='function'?hoodDefault(shot.doll,shot.outfit)==='up':!!HOOD_UP[shot.doll]?.has(shot.outfit)));
   async function build(shot,view,e){
     const doll=shot.doll,dv=dollView(doll,view),[ox,oy]=dv.origin,k=e.k||data().scale,[ax,ay]=e.at,[sw,sh]=e.size;
     const hairFit=catalogItem(shot.hair).fit[doll][view];
@@ -623,7 +653,7 @@ const Worn=(()=>{
       !clipItem||clipItem.proc||hairFit.clip?.hide?null:clipSprite(shot,view)
     ]);
     const hoodOn=hoodUp(shot,e,!!catalogItem(shot.hat)?.fit?.[doll]?.[view]&&shot.hat!=='none');
-    if(hoodOn)body=await hoodless(shot,view,e,body);
+    if(hoodOn)body=await hoodless(shot,view,e,body,base);
     const bodyPic=shoes?await fittedFeet(shot,view,e,body,shoes,base.width):body;
     const drawBody=g=>g.drawImage(bodyPic,ox+ax,oy+ay,sw,sh);
     const ops=[],put=(kind,layer)=>ops.push({kind,layer,draw:g=>g.drawImage(layer,0,0)});
@@ -636,10 +666,9 @@ const Worn=(()=>{
       glassItem?.fit?.[doll]?.[view]?.lens?accLayer(doll,view,glassItem.id,'lens'):null,
       heldFit?accLayer(doll,view,bagItem.id):null]);
     if(hatFit?.cut)hair=await hatHair(doll,view,hair,shot,hatFit.cut,hat,base,hatFit.hairTune?.[shot.hair]);
-    // a hood worn up hides her hair (but what shows in its face opening, the old path's for the poncho), her
-    // earrings and clips, as on the old path
-    const hoodImg=hoodOn?await asset(e.hood.src):null;
-    if(hoodOn){const face=catalogItem('beach-poncho')?.fit?.[doll]?.[view]?.hood?.face||[];
+    // a hood worn up hides her hair (but what shows in its face opening, HOOD_FACE), her earrings and clips
+    const hoodImg=hoodOn?await hoodLayer(shot,e):null;
+    if(hoodOn){const face=HOOD_FACE[doll]?.[view]||[];
       hair={...hair,back:null,shade:null,front:face.length&&hair.front?softClip(hair.front,ox,oy,face):null};earrings=null;clipLayer=null}
     const clipAt={...hairFit.clip,...(hatFit&&hatFit.clip===false||hoodOn?{hide:true}:{})},clipBehind=!!clipAt.behind;
     const proc=clipItem?.proc&&!clipAt.hide?clipItem.proc:0;
@@ -682,12 +711,29 @@ const Worn=(()=>{
     if(hat)put('hat',hat);
     return {ops,doll,view,origin:[ox,oy],shoes,worn:e};
   }
-  async function ops(shot,view){
-    const e=use(shot,view);if(!e)return null;
+  /* The dressed doll for this look and view. Every outfit is worn art, so when a picture cannot load she is
+     never left without one: the same picture is asked for again once, then she is drawn in the default
+     outfit's picture for that view (its front picture is loaded with the game), then in the front view of
+     her own outfit, then in the default outfit's front view. A stand-in result carries `fallback` (the
+     renderer does not keep it, so the next draw tries her own picture again). */
+  async function attempt(shot,view){
+    const e=entry(shot.doll,shot.outfit,view);if(!e||failed.has(e.src))return null;
     try{return await build(shot,view,e)}
-    catch(err){failed.add(e.src);if(typeof console!=='undefined')console.warn('worn art unavailable, old path:',e.src,err);return null}
+    catch(err){
+      try{return await build(shot,view,e)} // once more: a dropped request
+      catch(err2){failed.add(e.src);setTimeout(()=>failed.delete(e.src),30000);
+        if(typeof console!=='undefined')console.warn('worn art unavailable, drawing a stand-in:',e.src,err2);return null}
+    }
   }
-  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,
-    enabled:()=>on,mode:()=>mode,ON,setEnabled(v){mode=v===true?"all":v===false?"off":v;on=mode!=="off";cards();for(const c of Object.values(dollCaches))c.clear();cache.clear()},
-    _failed:failed};
+  async function ops(shot,view){
+    const own=await attempt(shot,view);if(own)return own;
+    const def=typeof defaultLook==='function'?defaultLook(shot.doll).outfit:null;
+    const tries=[[def,view],[shot.outfit,'front'],[def,'front']].filter(([o,v],i,a)=>o&&!(o===shot.outfit&&v===view)&&a.findIndex(([o2,v2])=>o2===o&&v2===v)===i);
+    for(const [outfit,v] of tries){
+      const r=await attempt({...shot,outfit,outfitTint:outfit===shot.outfit?shot.outfitTint:'original',hood:outfit===shot.outfit?shot.hood:undefined},v);
+      if(r)return {...r,fallback:true};
+    }
+    throw new Error('no worn picture could be loaded for '+shot.doll+' '+shot.outfit+' '+view);
+  }
+  return {use,ops,portraitScale,entry,fitFeetK,scaleFace,config,keepSkin,_failed:failed};
 })();

@@ -167,12 +167,30 @@ function favoritesCard(){
   const body=list.length?`<div class="fav-grid">${slots.join('')}</div>`:`<div class="fav-empty"><span aria-hidden="true">♡</span><p>${t('fav.empty')}</p></div>`;
   return `<section class="panel favorites" aria-labelledby="fav-title"><div class="fav-head"><h2 id="fav-title">${icon('heart',18)} ${t('fav.title')}</h2><b>${t('common.ratio',{n:list.length,total:FAVORITE_SLOTS})}</b></div>${body}</section>`;
 }
+/* The hood switch: only while she wears (or tries on) a hooded outfit. With a hat on the hood is down and
+   the switch says why it cannot go up. */
+function hoodSwitch(){
+  const shown=displayLook(),d=state.doll;if(route!=='wardrobe'||!hoodDefault(d,shown.outfit))return '';
+  const now=hoodState(shown,d),hat=shown.hat&&shown.hat!=='none';
+  const btn=v=>`<button data-fid="hood-${v}" data-hood="${v}" aria-pressed="${now===v}" ${hat?'aria-disabled="true"':''}>${t('hood.'+v)}</button>`;
+  return `<div class="turn-control hood-switch" role="group" aria-label="${t('hood.group')}"${hat?' aria-describedby="hood-hint"':''}>${btn('up')}${btn('down')}</div>${hat?`<p class="hood-hint" id="hood-hint">${t('hood.hatHint')}</p>`:''}`;
+}
+function setHood(v){
+  const shown=displayLook(),d=state.doll;
+  if(!hoodDefault(d,shown.outfit)||(v!=='up'&&v!=='down'))return;
+  if(shown.hat&&shown.hat!=='none'){say(t('hood.hatHint'));return}
+  if(hoodState(shown,d)===v)return;
+  (state.hoods[d]||(state.hoods[d]={}))[shown.outfit]=v; // remembered per outfit
+  settle(readLook({...shown,hood:v},d));
+  stageEmote=d==='little'?'shy':'smile';persist();refreshRoom('hood-'+v);
+  say(t(v==='up'?'hood.upSay':'hood.downSay'));
+}
 function stageTools(){
   const views=route==='wardrobe'?availableViews():['front'];
   if(!views.includes(stageView))stageView='front';
   const full=state.favorites[state.doll].length>=FAVORITE_SLOTS;
   const turn=views.length>1?`<div class="turn-control" role="group" aria-label="${t('view.group')}">${views.map(v=>`<button data-fid="view-${v}" data-view="${v}" aria-pressed="${v===stageView}">${t('view.'+v)}</button>`).join('')}</div>`:'';
-  return `${turn}<div class="stage-tools"><button class="tool-btn surprise" data-fid="surprise" data-action="surprise">${icon('shuffle',18)} ${t('room.surprise')}</button><button class="tool-btn" data-fid="save-fav" data-action="save-fav" ${full?'aria-disabled="true"':''}>${icon('heart',18)} ${t(full?'room.favFull':'room.saveLook')}</button></div>`;
+  return `${turn}${hoodSwitch()}<div class="stage-tools"><button class="tool-btn surprise" data-fid="surprise" data-action="surprise">${icon('shuffle',18)} ${t('room.surprise')}</button><button class="tool-btn" data-fid="save-fav" data-action="save-fav" ${full?'aria-disabled="true"':''}>${icon('heart',18)} ${t(full?'room.favFull':'room.saveLook')}</button></div>`;
 }
 function tryOnBar(){
   const bill=trialBill();
@@ -273,6 +291,7 @@ function choose(field,value){
   if(shown[field]===value)return;
   const before=trialBill().keys.join();
   const next={...shown,[field]:value};
+  if(field==='outfit'){const mem=state.hoods[state.doll]?.[value];if(mem)next.hood=mem;else delete next.hood} // each hooded outfit keeps its own hood
   if(Shop.ITEM_FIELDS.includes(field)&&(field+'Tint') in next)next[field+'Tint']='original';
   const committed=settle(readLook(next,state.doll));
   stageEmote=field==='outfit'||field==='outfitTint'?'sway':state.doll==='little'?'shy':'smile';
@@ -360,6 +379,7 @@ function makeoverClick(b,d){
   if(d.doll){switchDoll(d.doll);return true}
   if(d.tab){roomTab[route]=d.tab;refreshRoom();return true}
   if(d.pick){choose(d.pick,d.value);return true}
+  if(d.hood){setHood(d.hood);return true}
   if(d.rack){rackTheme=d.rack;refreshRoom('rack-'+d.rack);return true}
   if(d.view){stageView=d.view;refreshRoom();return true}
   if(d.fav){wearFavorite(d.fav);return true}

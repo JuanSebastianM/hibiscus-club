@@ -130,25 +130,16 @@ const NEW_SHOES = {
 };
 const exists = p => { try { readFileSync(new URL(p, dist)); return true } catch { return false } };
 
-test('every new outfit has art and a fit in all four views on its own doll only', () => {
+test('every new outfit is offered on its own doll only, with a theme and its worn card picture', () => {
   const { CATALOG, catalogOptions } = loadWardrobe();
   for (const [doll, ids] of Object.entries(NEW_OUTFITS)) for (const id of ids) {
     const it = CATALOG.items[id];
     assert.ok(it && it.category === 'outfit', id);
     assert.deepEqual([...it.dolls], [doll], `${id} is for ${doll} only`);
-    assert.ok(catalogOptions('outfit', doll).includes(it), `${id} offered to ${doll}`);
+    for (const view of CATALOG.views) assert.ok(catalogOptions('outfit', doll, view).includes(it), `${id} offered to ${doll} (${view})`);
     assert.ok(CATALOG.themes.includes(it.theme), `${id} theme`);
-    assert.ok(exists(it.thumb), `${id} card picture`);
-    for (const view of CATALOG.views) {
-      const f = it.fit[doll][view];
-      assert.ok(f && f.pieces.length, `${id} ${view} fit`);
-      for (const p of f.pieces) {
-        const src = p.part === 'main' ? it.art[view].main : it.art[view].parts[p.part];
-        assert.ok(src && exists(src), `${id} ${view} ${p.part} sprite`);
-        assert.ok(p.warp ? p.warp.every(r => r.length === 6 && r.every(Number.isFinite)) : [p.x, p.y, p.w].every(Number.isFinite), `${id} ${view} ${p.part} placement`);
-      }
-      assert.ok(f.skin?.length, `${id} ${view}: the bodysuit is repainted wherever the outfit lets it show`);
-    }
+    assert.ok(exists(it.thumb) && it.thumb.startsWith('assets/worn/thumbs/'), `${id} card picture`);
+    assert.equal(it.fit, undefined, `${id}: dressed-doll art only (worn.js), no flat fit`);
   }
 });
 
@@ -380,4 +371,40 @@ test('accessories: Surprise me uses them now and then, only owned ones', () => {
     assert.ok(worn > n * .08 && worn < n * .45, `${doll} wears a hat in ${worn} of ${n} surprises`);
   }
   assert.equal(state.owned.length, 0);
+});
+
+test('the hood switch: Little Me\'s hooded outfits only, up or down, per-outfit defaults, and a hat puts it down', () => {
+  const ctx = loadWardrobe();
+  vm.runInContext('this.hoodDefault=hoodDefault;this.hoodState=hoodState;', ctx);
+  const { readLook, hoodDefault, hoodState } = ctx;
+  assert.equal(hoodDefault('little', 'beach-poncho'), 'up');
+  assert.equal(hoodDefault('little', 'raincoat-set'), 'down');
+  assert.equal(hoodDefault('little', 'bear-onesie'), 'down');
+  assert.equal(hoodDefault('little', 'yellow-dot-dress'), null);
+  assert.equal(hoodDefault('adult', 'hoodie-dress-leg-warmers'), null);
+  // saves: kept only as 'up'/'down' on a hooded outfit; old looks (no field) render as before
+  assert.equal(readLook({ outfit: 'raincoat-set', hood: 'up' }, 'little').hood, 'up');
+  assert.equal('hood' in readLook({ outfit: 'raincoat-set', hood: 'sideways' }, 'little'), false);
+  assert.equal('hood' in readLook({ outfit: 'yellow-dot-dress', hood: 'up' }, 'little'), false);
+  assert.equal('hood' in readLook({ outfit: 'beach-poncho' }, 'little'), false);
+  assert.equal(hoodState(readLook({ outfit: 'beach-poncho' }, 'little'), 'little'), 'up');
+  assert.equal(hoodState(readLook({ outfit: 'bear-onesie' }, 'little'), 'little'), 'down');
+  assert.equal(hoodState(readLook({ outfit: 'beach-poncho', hood: 'down' }, 'little'), 'little'), 'down');
+  assert.equal(hoodState(readLook({ outfit: 'yellow-dot-dress' }, 'little'), 'little'), null);
+  // a hat always puts the hood down (the switch is disabled while she wears one)
+  const hat = ctx.CATALOG.itemList.find(it => it.category === 'hat' && it.dolls.includes('little')).id;
+  assert.equal(hoodState(readLook({ outfit: 'raincoat-set', hood: 'up', hat }, 'little'), 'little'), 'down');
+  // the choice is part of the outfit's group, so favourites and try-ons keep it
+  assert.ok(ctx.Shop.GROUPS[0].includes('hood'));
+  // the per-outfit memory in the save is validated too
+  const game = read('game.js');
+  const readHoods = new Function('hoodDefault', game.match(/^function readHoods\(raw\)\{[\s\S]*?\n\}/m)[0] + '\nreturn readHoods;')(hoodDefault);
+  assert.deepEqual(JSON.parse(JSON.stringify(readHoods({ little: { 'raincoat-set': 'up', 'beach-poncho': 'x', 'yellow-dot-dress': 'up' }, adult: { 'beach-poncho': 'up' } }))), { little: { 'raincoat-set': 'up' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(readHoods(null))), {});
+  // studio: the switch, its strings in both languages
+  const m = read('makeover.js');
+  assert.match(m, /function hoodSwitch\(\)/);
+  assert.match(m, /aria-pressed="\$\{now===v\}"/);
+  for (const k of ['hood.group', 'hood.up', 'hood.down', 'hood.hatHint', 'hood.upSay', 'hood.downSay'])
+    for (const f of ['i18n.js', 'i18n-es.js']) assert.ok(read(f).includes(`'${k}'`), `${k} in ${f}`);
 });

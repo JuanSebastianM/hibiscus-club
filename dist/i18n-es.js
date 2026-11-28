@@ -222,6 +222,8 @@ I18N.add('es',{
   'view.right':'Derecha',
   'view.back':'Espalda',
   'view.group':'Darle la vuelta',
+  'hood.group':'Capucha','hood.up':'Capucha puesta','hood.down':'Capucha bajada','hood.hatHint':'Quítale el sombrero para ponerle la capucha.',
+  'hood.upSay':'¡Capucha puesta! Qué calentita.','hood.downSay':'Capucha bajada.',
   'group.outfits':'Conjuntos',
   'rack.label':'Mostrar conjuntos de',
   'rack.all':'Todos',

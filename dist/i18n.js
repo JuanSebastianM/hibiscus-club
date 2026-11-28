@@ -236,6 +236,8 @@ const I18N=(()=>{
     'view.right':'Right',
     'view.back':'Back',
     'view.group':'Turn her around',
+    'hood.group':'Hood','hood.up':'Hood up','hood.down':'Hood down','hood.hatHint':'Take the hat off to wear the hood.',
+    'hood.upSay':'Hood up! Cozy.','hood.downSay':'Hood down.',
     'group.outfits':'Outfit rack',
     'rack.label':'Show outfits for',
     'rack.all':'All',
